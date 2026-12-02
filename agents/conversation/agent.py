@@ -1,7 +1,10 @@
+import logging
 import httpx
 from typing import Dict, Any, Optional, List
 from agents.base_agent import AbstractAgent
 from backend.app.config.settings import settings
+
+logger = logging.getLogger(__name__)
 
 
 def is_proper_product_link(url: Optional[str]) -> bool:
