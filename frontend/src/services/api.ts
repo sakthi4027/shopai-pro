@@ -85,11 +85,11 @@ export const api = {
   },
 
   // Search
-  async search(query: string, custom_budget_max?: number): Promise<SearchWorkflowResult> {
+  async search(query: string, custom_budget_max?: number, session_id?: string): Promise<SearchWorkflowResult> {
     const res = await fetch(`${API_BASE}/search/query`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-      body: JSON.stringify({ query, custom_budget_max })
+      body: JSON.stringify({ query, custom_budget_max, session_id })
     });
     return handleResponse(res);
   },

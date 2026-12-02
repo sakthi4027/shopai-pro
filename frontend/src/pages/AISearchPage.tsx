@@ -3,14 +3,12 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   Search, 
   Sparkles, 
-  SlidersHorizontal, 
   Loader2, 
   Cpu, 
   Layers, 
   ShieldAlert, 
   CheckCircle2,
-  Bookmark,
-  TrendingDown
+  Clock3
 } from 'lucide-react';
 import { api } from '../services/api';
 import { SearchWorkflowResult, AgentEvent } from '../types';
@@ -27,6 +25,9 @@ export const AISearchPage: React.FC = () => {
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [searchResult, setSearchResult] = useState<SearchWorkflowResult | null>(null);
   const [comparedIds, setComparedIds] = useState<string[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchErrorAt, setSearchErrorAt] = useState<string | null>(null);
+  const [streamError, setStreamError] = useState<string | null>(null);
 
   // Parse query from URL if any
   useEffect(() => {
@@ -43,40 +44,49 @@ export const AISearchPage: React.FC = () => {
     setSearching(true);
     setEvents([]);
     setSearchResult(null);
+    setSearchError(null);
+    setSearchErrorAt(null);
+    setStreamError(null);
+    setComparedIds([]);
 
-    // Setup EventSource (SSE) or fallback simulation
-    const tempSessionId = 'sess_' + Math.random().toString(36).substring(2, 9);
+    const sessionId = crypto.randomUUID();
     let eventSource: EventSource | null = null;
     try {
-      eventSource = new EventSource(`/api/v1/agents/stream/${tempSessionId}`);
+      eventSource = new EventSource(`/api/v1/agents/stream/${sessionId}`);
+      const streamReady = new Promise<void>((resolve) => {
+        const timeoutId = window.setTimeout(resolve, 1500);
+        const resolveReady = () => {
+          window.clearTimeout(timeoutId);
+          resolve();
+        };
+        eventSource!.onopen = resolveReady;
+        eventSource!.onerror = () => {
+          setStreamError('Live agent updates are unavailable; search results will still load.');
+          resolveReady();
+        };
+      });
       eventSource.onmessage = (e) => {
         try {
           const parsed = JSON.parse(e.data);
           if (parsed && parsed.agent_name) {
             setEvents((prev) => [...prev, parsed]);
           }
-        } catch {}
+        } catch (error) {
+          console.error('Unable to parse agent stream event:', error);
+        }
       };
-    } catch {}
+      await streamReady;
+    } catch (error) {
+      console.error('Unable to connect to the agent event stream:', error);
+      setStreamError('Live agent updates are unavailable; search results will still load.');
+    }
 
     try {
-      const res = await api.search(searchQuery, customBudget);
+      const res = await api.search(searchQuery, customBudget, sessionId);
       setSearchResult(res);
-      // Auto populate events if SSE was quiet
-      if (events.length === 0) {
-        setEvents([
-          { session_id: res.session_id, agent_name: 'Shopping Planner', status: 'completed', message: `Parsed criteria for ${res.plan.category} under ₹${res.plan.budget_max?.toLocaleString()}`, step_index: 1, timestamp: new Date().toISOString() },
-          { session_id: res.session_id, agent_name: 'Product Search Agent', status: 'completed', message: `Found and deduplicated products across authorized store feeds`, step_index: 2, timestamp: new Date().toISOString() },
-          { session_id: res.session_id, agent_name: 'Product Extraction Agent', status: 'completed', message: `Extracted RAM, SSD, CPU, and official warranty parameters`, step_index: 3, timestamp: new Date().toISOString() },
-          { session_id: res.session_id, agent_name: 'Product Safety / Trust Agent', status: 'completed', message: `Audited merchant authenticity and validated component legitimacy`, step_index: 4, timestamp: new Date().toISOString() },
-          { session_id: res.session_id, agent_name: 'Budget Intelligence Agent', status: 'completed', message: `Evaluated budget adherence against ₹${res.plan.budget_max?.toLocaleString()}`, step_index: 5, timestamp: new Date().toISOString() },
-          { session_id: res.session_id, agent_name: 'Review Analysis Agent', status: 'completed', message: `Analyzed buyer sentiment for cooling, display, and battery longevity`, step_index: 6, timestamp: new Date().toISOString() },
-          { session_id: res.session_id, agent_name: 'Price Intelligence Agent', status: 'completed', message: `Audited price drops and verified cross-seller deals`, step_index: 7, timestamp: new Date().toISOString() },
-          { session_id: res.session_id, agent_name: 'Recommendation Agent', status: 'completed', message: `Ranked top options with multi-factor scoring formula`, step_index: 8, timestamp: new Date().toISOString() }
-        ]);
-      }
-    } catch (err: any) {
-      alert("Search failed: " + err.message);
+    } catch (error) {
+      setSearchError(error instanceof Error ? error.message : 'Search failed. Please try again.');
+      setSearchErrorAt(new Date().toISOString());
     } finally {
       setSearching(false);
       if (eventSource) eventSource.close();
@@ -166,12 +176,46 @@ export const AISearchPage: React.FC = () => {
         </form>
       </div>
 
+      {streamError && (
+        <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          {streamError}
+        </div>
+      )}
+
+      {searchError && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <p className="font-semibold">Search failed: {searchError}</p>
+          {searchErrorAt && (
+            <p className="mt-1 text-xs text-rose-600">
+              At {new Date(searchErrorAt).toLocaleString()}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Real-Time Agent Activity & Telemetry Stream */}
       {(searching || events.length > 0) && (
         <AgentTimeline
           events={events}
           isComplete={!searching && searchResult !== null}
         />
+      )}
+
+      {searchResult?.conversational_content && (
+        <section className="rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50 to-white p-5 shadow-sm sm:p-6">
+          <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-slate-900">
+            <Sparkles className="h-4 w-4 text-indigo-600" />
+            Shopping answer and recommendation
+          </h2>
+          <p className="whitespace-pre-line text-sm leading-7 text-slate-700">
+            {searchResult.conversational_content}
+          </p>
+          {searchResult.transparency_statement && (
+            <p className="mt-4 border-t border-indigo-100 pt-3 text-xs leading-5 text-slate-500">
+              {searchResult.transparency_statement}
+            </p>
+          )}
+        </section>
       )}
 
       {/* RAG Knowledge Grounding & Planner Constraints Card */}
@@ -253,16 +297,86 @@ export const AISearchPage: React.FC = () => {
       {/* Ranked Product Results */}
       {searchResult && (
         <div>
-          <div className="flex items-center justify-between mb-6">
-            <div>
+          <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div>
               <h2 className="text-xl font-bold text-slate-900">
-                Ranked Recommendations ({searchResult.ranked_products.length})
+                Search Results ({searchResult.ranked_products.length})
               </h2>
               <p className="text-xs text-slate-500">
-                Sorted by AI multi-factor score (Spec Match + Price + Reviews + Warranty)
+                Results for “{searchResult.query}” · Ranked by relevance, price, specifications, reviews, and seller information.
               </p>
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-500">
+                {searchResult.searched_at && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock3 className="h-3.5 w-3.5 text-indigo-500" />
+                    Searched {new Date(searchResult.searched_at).toLocaleString()}
+                  </span>
+                )}
+                {searchResult.duration_ms != null && (
+                  <span>Completed in {(searchResult.duration_ms / 1000).toFixed(1)}s</span>
+                )}
+              </div>
             </div>
 
+            {searchResult.sources_status && searchResult.sources_status.length > 0 && (
+              <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+                {searchResult.sources_status.map((source) => (
+                  <span
+                    key={source.name}
+                    className={`rounded-lg px-2.5 py-1.5 text-xs ${
+                      source.status === 'unavailable'
+                        ? 'bg-amber-50 text-amber-800'
+                        : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    <strong>{source.name}</strong>
+                    <span className="ml-1.5">
+                      {source.status === 'unavailable' ? 'unavailable' : `${source.products_count} matches`}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {searchResult.merchant_sources && searchResult.merchant_sources.length > 0 && (
+              <div className="mt-4 border-t border-slate-100 pt-4">
+                <p className="mb-2 text-xs font-semibold text-slate-600">
+                  Retailer websites with matching products
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {searchResult.merchant_sources.map((source) => (
+                    <span
+                      key={source.name}
+                      className="rounded-lg border border-emerald-100 bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-800"
+                    >
+                      <strong>{source.name}</strong>
+                      <span className="ml-1.5">{source.products_count} products</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {Object.values(searchResult.comparison_highlights || {}).some(Boolean) && (
+            <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                ["Best overall", searchResult.comparison_highlights?.best_overall],
+                ["Best value", searchResult.comparison_highlights?.best_value],
+                ["Best performance", searchResult.comparison_highlights?.best_performance],
+                ["Lowest listed price", searchResult.comparison_highlights?.cheapest_suitable],
+              ].filter(([, name]) => Boolean(name)).map(([label, name]) => (
+                <div key={label} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+                  <p className="mb-1 text-[10px] font-bold uppercase tracking-wide text-indigo-600">{label}</p>
+                  <p className="line-clamp-2 text-sm font-semibold text-slate-800">{name}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="mb-6 flex items-center justify-between gap-4">
             {comparedIds.length > 0 && (
               <button
                 onClick={() => navigate(`/compare?ids=${comparedIds.join(',')}`)}
@@ -273,16 +387,24 @@ export const AISearchPage: React.FC = () => {
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {searchResult.ranked_products.map((product, idx) => (
-              <ProductCard
-                key={idx}
-                product={product}
-                isCompared={comparedIds.includes(product.id)}
-                onCompareToggle={handleCompareToggle}
-              />
-            ))}
-          </div>
+          {searchResult.ranked_products.length > 0 ? (
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
+              {searchResult.ranked_products.map((product, idx) => (
+                <ProductCard
+                  key={product.id || `${product.name}-${idx}`}
+                  product={product}
+                  isCompared={comparedIds.includes(product.id)}
+                  onCompareToggle={handleCompareToggle}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
+              <Search className="mx-auto mb-3 h-8 w-8 text-slate-300" />
+              <h3 className="font-semibold text-slate-800">No matching products found</h3>
+              <p className="mt-1 text-sm text-slate-500">Try a broader query or adjust your budget to see more options.</p>
+            </div>
+          )}
         </div>
       )}
     </div>

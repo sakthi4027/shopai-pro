@@ -1,72 +1,72 @@
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 from agents.base_agent import AbstractAgent
 
 
 class PriceIntelligenceAgent(AbstractAgent):
-    """
-    Analyzes current vs historical pricing, detects discount validity,
-    evaluates seller price variances, and generates verified pricing insights.
-    Never claims 'historical lowest' without empirical timestamped proof.
-    """
+    """Summarizes prices present in listings without inventing price history or sellers."""
+
     def __init__(self):
         super().__init__(
             name="Price Intelligence Agent",
-            description="Audits real price drops, cross-merchant price variances, and price trends"
+            description="Summarizes observed listing prices and only uses real seller data"
         )
 
     async def _execute(
-        self, 
-        context: Dict[str, Any], 
+        self,
+        context: Dict[str, Any],
         on_progress: Optional[Any] = None
     ) -> Dict[str, Any]:
         products = context.get("budget_annotated_products", [])
         pricing_intel = {}
 
-        for p in products:
-            curr_price = float(p.get("price", 0.0))
-            orig_price = float(p.get("original_price", curr_price))
-            
-            # Generate historical price snapshots for trend analysis
-            simulated_history = [
-                {"date": "30 days ago", "price": orig_price},
-                {"date": "20 days ago", "price": round(orig_price * 0.98, -1)},
-                {"date": "10 days ago", "price": round(orig_price * 0.95, -1)},
-                {"date": "Today", "price": curr_price}
-            ]
-            
-            discount_amount = max(0.0, orig_price - curr_price)
-            discount_pct = round((discount_amount / orig_price) * 100, 1) if orig_price > 0 else 0.0
+        for product in products:
+            current_price = float(product.get("price") or 0)
+            listed_original_price = float(product.get("original_price") or 0)
+            discount_amount = max(0.0, listed_original_price - current_price)
+            discount_pct = (
+                round(discount_amount / listed_original_price * 100, 1)
+                if listed_original_price > current_price > 0 else 0.0
+            )
 
-            # Verified price statement
-            if curr_price < orig_price:
-                price_insight = f"Current price (₹{curr_price:,.0f}) appears lower than the previously observed price (₹{orig_price:,.0f}) with a confirmed drop of ₹{discount_amount:,.0f} (-{discount_pct}%)."
-            elif curr_price > orig_price:
-                price_insight = f"Current price (₹{curr_price:,.0f}) is higher than previous baseline (₹{orig_price:,.0f}). Consider waiting for promotional discount cycles."
+            if current_price <= 0:
+                insight = "No usable current price was returned in the listing."
+            elif listed_original_price > current_price:
+                insight = (
+                    f"The listing shows ₹{current_price:,.0f} now and an original/list price "
+                    f"of ₹{listed_original_price:,.0f}. This is a listing discount, not verified price history."
+                )
             else:
-                price_insight = f"Current price (₹{curr_price:,.0f}) is consistent with typical observed retail prices."
+                insight = f"The search result lists a price of ₹{current_price:,.0f}; historical prices are unavailable."
 
-            # Cross-seller variance estimation
-            seller_variants = [
-                {"seller": p.get("seller", "Primary Store"), "price": curr_price, "shipping": 0.0, "condition": "New"},
-                {"seller": "Authorized Marketplace Store B", "price": round(curr_price * 1.02, -1), "shipping": 99.0, "condition": "New"},
-                {"seller": "Regional Electronics Hub", "price": round(curr_price * 0.99, -1), "shipping": 199.0, "condition": "New"}
-            ]
+            sellers = []
+            for seller in product.get("sellers", []):
+                seller_price = float(seller.get("price") or 0)
+                if seller_price > 0 and seller.get("product_url"):
+                    sellers.append({
+                        "seller": seller.get("source") or seller.get("seller_name") or "Listed seller",
+                        "price": seller_price,
+                        "product_url": seller["product_url"],
+                    })
 
             intel = {
-                "current_price": curr_price,
-                "previous_observed_price": orig_price,
+                "current_price": current_price,
+                "previous_observed_price": None,
                 "discount_amount": discount_amount,
                 "discount_pct": discount_pct,
-                "price_trend": "decreasing" if curr_price < orig_price else "stable",
-                "price_insight": price_insight,
-                "history": simulated_history,
-                "seller_variants": seller_variants
+                "price_trend": "unknown",
+                "price_insight": insight,
+                "history": [],
+                "seller_variants": sellers,
             }
-
-            pricing_intel[p["product_url"]] = intel
-            p["price_intelligence"] = intel
+            product["price_intelligence"] = intel
+            pricing_intel[product.get("product_url") or product.get("url") or product.get("name")] = intel
 
         if on_progress:
-            await on_progress(self.name, "progress", f"Completed price intelligence & history audit for {len(products)} products.", None)
+            await on_progress(
+                self.name,
+                "progress",
+                f"Summarized listing prices for {len(products)} products; no historical price series was available.",
+                {"product_count": len(products)}
+            )
 
         return {"pricing_intel": pricing_intel}

@@ -36,14 +36,14 @@ export interface SellerPrice {
   id: string;
   seller_name: string;
   platform: string;
-  seller_rating: number;
+  seller_rating?: number | null;
   current_price: number;
   original_price?: number;
-  discount_percentage: number;
+  discount_percentage?: number | null;
   currency: string;
   availability: string;
-  shipping_cost: number;
-  estimated_delivery: string;
+  shipping_cost?: number | null;
+  estimated_delivery?: string | null;
 }
 
 export interface Product {
@@ -56,9 +56,9 @@ export interface Product {
   main_image?: string;
   product_url?: string;
   source: string;
-  rating: number;
-  review_count: number;
-  trust_score: number;
+  rating?: number | null;
+  review_count?: number | null;
+  trust_score?: number | null;
   trust_warning?: string;
   is_verified: boolean;
   best_price?: number;
@@ -77,16 +77,33 @@ export interface RecommendationItem {
   score_overall: number;
   score_match: number;
   score_price: number;
-  score_performance: number;
+  score_spec_coverage?: number;
   score_reviews: number;
   badge?: "Best Overall" | "Best Value" | "Best Performance" | "Cheapest Suitable" | string;
-  budget_status: "Within Budget" | "Near Budget" | "Over Budget";
+  budget_status: "Within Budget" | "Near Budget" | "Over Budget" | "Not assessed";
   budget_note?: string;
   recommendation_explanation: string;
   specifications: ProductSpec;
   image_url?: string;
   seller?: string;
+  discovery_source?: string;
   warranty?: string;
+  return_policy?: string;
+  availability?: string;
+  delivery_info?: string;
+  description?: string;
+  rating?: number;
+  review_count?: number;
+  last_checked?: string;
+  sellers?: Array<{
+    source?: string;
+    seller_name?: string;
+    price?: number;
+    availability?: string;
+    delivery_info?: string;
+    product_url?: string;
+    condition?: string;
+  }>;
   product_url?: string;
   trust_score?: number;
 }
@@ -110,7 +127,20 @@ export interface SearchWorkflowResult {
   ranked_products: RecommendationItem[];
   flagged_products: any[];
   comparison_matrix: Array<{ feature: string; key?: string; values: Record<string, string> }>;
-  comparison_highlights: Record<string, string>;
+  comparison_highlights: Record<string, string | null>;
+  sources_status?: Array<{
+    name: string;
+    status: string;
+    products_count: number;
+  }>;
+  merchant_sources?: Array<{
+    name: string;
+    products_count: number;
+  }>;
+  conversational_content?: string;
+  transparency_statement?: string;
+  searched_at?: string;
+  duration_ms?: number;
   rag_insight?: {
     answer: string;
     citations: Array<{ title: string; source: string; score: number }>;
@@ -130,9 +160,9 @@ export interface AgentEvent {
 
 export interface ReviewAnalysis {
   product_id: string;
-  sentiment_positive_pct: number;
-  sentiment_neutral_pct: number;
-  sentiment_negative_pct: number;
+  sentiment_positive_pct: number | null;
+  sentiment_neutral_pct: number | null;
+  sentiment_negative_pct: number | null;
   positive_themes: string[];
   negative_themes: string[];
   common_complaints: string[];
@@ -140,6 +170,7 @@ export interface ReviewAnalysis {
   aspect_scores: Record<string, number>;
   analyzed_review_count: number;
   last_analyzed: string;
+  analysis_status?: string;
 }
 
 export interface AgentStep {
@@ -211,13 +242,14 @@ export interface ChatProductItem {
   image?: string;
   images?: string[];
   source?: string;
+  discovery_source?: string;
   seller?: string;
   seller_rating?: number;
   badge?: string;
   score_overall?: number;
   score_match?: number;
   score_price?: number;
-  score_performance?: number;
+  score_spec_coverage?: number;
   score_reviews?: number;
   recommendation_explanation?: string;
   budget_status?: string;

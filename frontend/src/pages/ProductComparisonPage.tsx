@@ -11,11 +11,12 @@ export const ProductComparisonPage: React.FC = () => {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const idsParam = params.get('ids');
-    let ids = idsParam ? idsParam.split(',').filter(Boolean) : [];
-
+    const ids = idsParam ? idsParam.split(',').filter(Boolean) : [];
+    setLoading(true);
     if (ids.length === 0) {
-      // Default to top 3 products in DB
-      ids = ['prod_lenovo_legion_slim5', 'prod_asus_tuf_a15', 'prod_acer_nitro_v15'];
+      setCompareData(null);
+      setLoading(false);
+      return;
     }
 
     api.compareProducts(ids)
@@ -60,7 +61,7 @@ export const ProductComparisonPage: React.FC = () => {
             Side-by-Side Product Comparison
           </h1>
           <p className="text-xs text-slate-500">
-            Comparing {products.length} products against technical constraints, battery, warranty, and price.
+            Comparing {products.length} products using details currently present in their listings.
           </p>
         </div>
       </div>
@@ -68,22 +69,18 @@ export const ProductComparisonPage: React.FC = () => {
       {/* Highlights / Category Winners Bar */}
       {highlights && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-indigo-50/60 p-4 rounded-2xl border border-indigo-100">
-          <div className="p-3 bg-white rounded-xl border border-indigo-100/80 shadow-sm">
+          {highlights.best_overall && <div className="p-3 bg-white rounded-xl border border-indigo-100/80 shadow-sm">
             <span className="text-[10px] uppercase font-bold text-amber-600 block mb-0.5">🏆 Best Overall</span>
             <span className="text-xs font-bold text-slate-900 line-clamp-1">{highlights.best_overall}</span>
-          </div>
-          <div className="p-3 bg-white rounded-xl border border-indigo-100/80 shadow-sm">
+          </div>}
+          {highlights.best_value && <div className="p-3 bg-white rounded-xl border border-indigo-100/80 shadow-sm">
             <span className="text-[10px] uppercase font-bold text-emerald-600 block mb-0.5">💰 Best Value</span>
             <span className="text-xs font-bold text-slate-900 line-clamp-1">{highlights.best_value}</span>
-          </div>
-          <div className="p-3 bg-white rounded-xl border border-indigo-100/80 shadow-sm">
-            <span className="text-[10px] uppercase font-bold text-indigo-600 block mb-0.5">⚡ Best Performance</span>
-            <span className="text-xs font-bold text-slate-900 line-clamp-1">{highlights.best_performance}</span>
-          </div>
-          <div className="p-3 bg-white rounded-xl border border-indigo-100/80 shadow-sm">
-            <span className="text-[10px] uppercase font-bold text-blue-600 block mb-0.5">💵 Cheapest Suitable</span>
-            <span className="text-xs font-bold text-slate-900 line-clamp-1">{highlights.cheapest_suitable}</span>
-          </div>
+          </div>}
+          {highlights.lowest_listed_price && <div className="p-3 bg-white rounded-xl border border-indigo-100/80 shadow-sm">
+            <span className="text-[10px] uppercase font-bold text-blue-600 block mb-0.5">💵 Lowest Listed Price</span>
+            <span className="text-xs font-bold text-slate-900 line-clamp-1">{highlights.lowest_listed_price}</span>
+          </div>}
         </div>
       )}
 
@@ -98,15 +95,15 @@ export const ProductComparisonPage: React.FC = () => {
               {products.map((p: any) => (
                 <th key={p.id} className="p-4 min-w-[240px]">
                   <div className="space-y-1.5">
-                    <img
-                      src={p.main_image || "https://images.unsplash.com/photo-1603302576837-37561b2e2302?auto=format&fit=crop&w=800&q=80"}
+                    {p.main_image && <img
+                      src={p.main_image}
                       alt={p.name}
                       className="w-full h-28 object-cover rounded-xl border border-slate-200 mb-2"
-                    />
+                    />}
                     <span className="text-xs font-bold text-indigo-600 uppercase tracking-wider">{p.brand}</span>
                     <h4 className="font-bold text-slate-900 text-sm line-clamp-2">{p.name}</h4>
                     <span className="text-lg font-extrabold text-slate-900 block">
-                      ₹{p.best_price?.toLocaleString()}
+                      {p.best_price != null ? `₹${p.best_price.toLocaleString()}` : "Price not listed"}
                     </span>
                     <Link
                       to={`/products/${p.id}`}

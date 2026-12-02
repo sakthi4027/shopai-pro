@@ -24,6 +24,7 @@ async def execute_search(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
+    search_started_at = datetime.datetime.now(datetime.timezone.utc)
     session_id = req.session_id or str(uuid.uuid4())
     
     # 1. Fetch user memory / preferences for personalization
@@ -84,6 +85,7 @@ async def execute_search(
         custom_budget_max=req.custom_budget_max,
         on_event=on_stream_event
     )
+    search_completed_at = datetime.datetime.now(datetime.timezone.utc)
 
     # 4. Save results in DB
     plan = workflow_result.get("plan", {})
@@ -121,35 +123,36 @@ async def execute_search(
             new_prod = Product(
                 id=new_prod_id,
                 name=rp.get("name", "Live Discovered Product"),
-                brand=rp.get("brand", "Verified Brand"),
-                model=rp.get("model", ""),
-                category=plan.get("category", "laptop"),
+                brand=rp.get("brand"),
+                model=rp.get("model"),
+                category=plan.get("category") or "uncategorized",
                 description=rp.get("recommendation_explanation", ""),
                 main_image=rp.get("image_url") or rp.get("image"),
                 product_url=rp.get("product_url") or rp.get("url"),
-                source=rp.get("source", "Live Authorized Web Store"),
-                rating=rp.get("rating", 4.3),
-                review_count=rp.get("review_count", 150),
-                trust_score=rp.get("trust_score", 1.0),
-                is_verified=True
+                source=rp.get("source") or rp.get("discovery_source") or "Search result",
+                rating=rp.get("rating"),
+                review_count=rp.get("review_count"),
+                trust_score=rp.get("trust_score"),
+                trust_warning=rp.get("trust_warning"),
+                is_verified=bool(rp.get("is_verified", False))
             )
             db.add(new_prod)
             await db.flush()
 
             spec_obj = ProductSpec(
                 product_id=new_prod.id,
-                ram_gb=rp_specs.get("ram_gb", 16),
-                storage_gb=rp_specs.get("storage_gb", 512),
+                ram_gb=rp_specs.get("ram_gb"),
+                storage_gb=rp_specs.get("storage_gb"),
                 cpu=rp_specs.get("cpu"),
                 gpu=rp_specs.get("gpu"),
-                screen_size_inches=rp_specs.get("screen_size_inches", 15.6),
-                battery_life_hours=rp_specs.get("battery_life_hours", 7.0),
-                warranty_months=rp_specs.get("warranty_months", 12),
+                screen_size_inches=rp_specs.get("screen_size_inches"),
+                battery_life_hours=rp_specs.get("battery_life_hours"),
+                warranty_months=rp_specs.get("warranty_months"),
                 raw_specs=rp_specs
             )
             db.add(spec_obj)
 
-            seller_name = rp.get("seller") or rp.get("source") or "Authorized Merchant"
+            seller_name = rp.get("seller") or rp.get("source") or "Seller not listed"
             sel_stmt = select(Seller).where(Seller.name == seller_name)
             sel_res = await db.execute(sel_stmt)
             sel_obj = sel_res.scalar_one_or_none()
@@ -158,15 +161,18 @@ async def execute_search(
                     id="sel_" + str(uuid.uuid4()).replace("-", "")[:8],
                     name=seller_name,
                     platform=seller_name.split()[0],
-                    rating=4.5,
-                    is_verified=True
+                    rating=None,
+                    is_verified=False
                 )
                 db.add(sel_obj)
                 await db.flush()
 
             price_val = float(rp.get("price", 0.0))
-            orig_val = float(rp.get("original_price", price_val))
-            discount = round(((orig_val - price_val) / orig_val) * 100, 1) if orig_val > price_val else 0.0
+            orig_val = float(rp["original_price"]) if rp.get("original_price") else None
+            discount = (
+                round(((orig_val - price_val) / orig_val) * 100, 1)
+                if orig_val and orig_val > price_val else None
+            )
             price_obj = ProductPrice(
                 product_id=new_prod.id,
                 seller_id=sel_obj.id,
@@ -174,8 +180,9 @@ async def execute_search(
                 original_price=orig_val,
                 discount_percentage=discount,
                 currency="INR",
-                availability=rp.get("availability", "In Stock"),
-                shipping_cost=0.0
+                availability=rp.get("availability") or "Not listed",
+                shipping_cost=None,
+                estimated_delivery_days=rp.get("delivery_info")
             )
             db.add(price_obj)
             prod_id = new_prod.id
@@ -184,14 +191,14 @@ async def execute_search(
         rec = Recommendation(
             request_id=shopping_req.id,
             product_id=prod_id,
-            score_overall=rp.get("score_overall", 80.0),
-            score_match=rp.get("score_match", 80.0),
-            score_price=rp.get("score_price", 80.0),
-            score_performance=rp.get("score_performance", 80.0),
-            score_reviews=rp.get("score_reviews", 80.0),
+            score_overall=rp["score_overall"],
+            score_match=rp["score_match"],
+            score_price=rp["score_price"],
+            score_performance=rp["score_spec_coverage"],
+            score_reviews=rp["score_reviews"],
             badge=rp.get("badge"),
-            budget_status=rp.get("budget_status", "Within Budget"),
-            explanation=rp.get("recommendation_explanation", "Matches user requirements."),
+            budget_status=rp.get("budget_status") or "Not assessed",
+            explanation=rp.get("recommendation_explanation") or "No explanation available.",
             breakdown={"specifications": rp.get("specifications", {})}
         )
         db.add(rec)
@@ -217,7 +224,13 @@ async def execute_search(
         "flagged_products": workflow_result.get("flagged_products", []),
         "comparison_matrix": workflow_result.get("comparison_matrix", []),
         "comparison_highlights": workflow_result.get("comparison_highlights", {}),
-        "rag_insight": workflow_result.get("rag_insight", {})
+        "rag_insight": workflow_result.get("rag_insight", {}),
+        "sources_status": workflow_result.get("sources_status", []),
+        "merchant_sources": workflow_result.get("merchant_sources", []),
+        "conversational_content": workflow_result.get("conversational_content", ""),
+        "transparency_statement": workflow_result.get("transparency_statement", ""),
+        "searched_at": search_completed_at.isoformat(),
+        "duration_ms": round((search_completed_at - search_started_at).total_seconds() * 1000)
     }
 
 

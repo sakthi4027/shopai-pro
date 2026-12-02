@@ -42,7 +42,7 @@ async def get_seller_prices(product_id: str, db: AsyncSession = Depends(get_db))
 async def get_price_history(product_id: str, db: AsyncSession = Depends(get_db)):
     stmt = (
         select(PriceHistory)
-        .where(PriceHistory.product_id == product_id)
+        .where(PriceHistory.product_id == product_id, PriceHistory.source.is_not(None))
         .order_by(PriceHistory.recorded_at.asc())
     )
     res = await db.execute(stmt)
@@ -52,7 +52,8 @@ async def get_price_history(product_id: str, db: AsyncSession = Depends(get_db))
         {
             "date": h.recorded_at.strftime("%Y-%m-%d"),
             "price": h.price,
-            "currency": h.currency
+            "currency": h.currency,
+            "source": h.source,
         }
         for h in history_records
     ]

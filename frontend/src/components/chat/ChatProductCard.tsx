@@ -36,7 +36,7 @@ export function ChatProductCard({
 
   const sellers = product.sellers || [];
   const lowestPrice = product.lowest_price || product.price;
-  const lowestSellerName = product.lowest_price_seller || product.seller || 'Authorized Seller';
+  const lowestSellerName = product.lowest_price_seller || product.seller || 'Seller not listed';
   const lowestUrl = product.lowest_price_url || product.product_url || product.url || '#';
 
   const badgeColor = 
@@ -55,7 +55,7 @@ export function ChatProductCard({
 
   return (
     <div className="my-4 rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-md transition-shadow duration-200 overflow-hidden">
-      {/* Top Banner with Badge & AI Match */}
+      {/* Top Banner with Badge & Match Score */}
       <div className="px-4 py-2.5 bg-gradient-to-r from-slate-50 to-indigo-50/40 border-b border-slate-100 flex items-center justify-between">
         <div className="flex items-center space-x-2">
           {product.badge && (
@@ -72,9 +72,9 @@ export function ChatProductCard({
           )}
         </div>
 
-        {product.score_overall !== undefined && product.score_overall > 0 && (
+        {product.score_overall != null && product.score_overall > 0 && (
           <div className="flex items-center space-x-1 text-xs font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
-            <span>AI Match:</span>
+            <span>Query match:</span>
             <span>{Math.round(product.score_overall)}%</span>
           </div>
         )}
@@ -96,7 +96,7 @@ export function ChatProductCard({
           <div className="flex-1 min-w-0">
             <div className="flex items-baseline space-x-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-indigo-600">
-                {product.brand || 'Verified Brand'}
+                {product.brand || 'Brand not listed'}
               </span>
               {product.model && (
                 <span className="text-xs text-slate-500 font-medium">
@@ -104,22 +104,29 @@ export function ChatProductCard({
                 </span>
               )}
             </div>
+            {product.discovery_source && (
+              <p className="mt-1 text-[11px] text-slate-500">
+                Source: {product.discovery_source}
+              </p>
+            )}
 
             <h4 className="text-base font-bold text-slate-900 mt-0.5 leading-snug line-clamp-2">
               {product.name}
             </h4>
 
             {/* Rating & Reviews */}
-            <div className="flex items-center space-x-2 mt-1.5 text-xs text-slate-600">
-              <div className="flex items-center text-amber-500 font-semibold">
-                <Star className="h-3.5 w-3.5 fill-current mr-0.5" />
-                <span>{product.rating ? product.rating.toFixed(1) : '4.4'}</span>
+            {(product.rating != null || product.review_count != null || product.availability) && (
+              <div className="flex items-center space-x-2 mt-1.5 text-xs text-slate-600">
+                {product.rating != null && (
+                  <div className="flex items-center text-amber-500 font-semibold">
+                    <Star className="h-3.5 w-3.5 fill-current mr-0.5" />
+                    <span>{product.rating.toFixed(1)}</span>
+                  </div>
+                )}
+                {product.review_count != null && <span>{product.review_count.toLocaleString()} reviews</span>}
+                {product.availability && <span className="text-emerald-600 font-medium">{product.availability}</span>}
               </div>
-              <span className="text-slate-300">•</span>
-              <span>{(product.review_count || 450).toLocaleString()} authentic reviews</span>
-              <span className="text-slate-300">•</span>
-              <span className="text-emerald-600 font-medium">{product.availability || 'In Stock'}</span>
-            </div>
+            )}
 
             {/* Price & Savings */}
             <div className="mt-2.5 flex items-baseline space-x-2.5">
@@ -189,9 +196,9 @@ export function ChatProductCard({
         {/* Cross-Merchant Multi-Seller Price Comparison Table */}
         <div className="mt-4 rounded-xl border border-slate-200 overflow-hidden bg-white">
           <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-800">
-            <span>Available Sellers & Real Prices</span>
+            <span>Listed Seller Prices</span>
             <span className="text-slate-500 font-normal">
-              {sellers.length} authorized stores
+              {sellers.length} seller listing(s)
             </span>
           </div>
 
@@ -211,9 +218,9 @@ export function ChatProductCard({
                       )}
                     </div>
                     <div className="text-[11px] text-slate-500 flex items-center space-x-2 mt-0.5">
-                      <span>Seller: {s.seller_name} ({s.seller_rating}★)</span>
-                      <span>•</span>
-                      <span>{s.delivery_info}</span>
+                      {s.seller_name && <span>Seller: {s.seller_name}</span>}
+                      {s.seller_rating != null && <span>{s.seller_rating}★</span>}
+                      {s.delivery_info && <span>{s.delivery_info}</span>}
                     </div>
                   </div>
 

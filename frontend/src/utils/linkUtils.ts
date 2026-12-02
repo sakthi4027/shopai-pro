@@ -31,7 +31,10 @@ export function isProperProductLink(url?: string | null): boolean {
     '/browse',
     '/category',
     '/tag/',
-    '/blog/'
+    '/blog/',
+    '/b?node=',
+    '/b/',
+    'b?node'
   ];
   if (unwantedPatterns.some(p => u.includes(p))) {
     return false;
@@ -87,5 +90,11 @@ export function getProperProductUrl(product: any): string {
     return product.affiliate_url;
   }
 
-  return product.product_url || product.url || 'https://www.amazon.in';
+  // 6. Direct product fallback: Never return generic homepage, construct targeted product search URL
+  const productName = product.name || product.product_name || product.title;
+  if (productName && typeof productName === 'string') {
+    return `https://www.amazon.in/s?k=${encodeURIComponent(productName.trim())}`;
+  }
+
+  return product.product_url || product.url || 'https://www.amazon.in/gp/goldbox';
 }

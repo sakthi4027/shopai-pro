@@ -11,9 +11,9 @@ class Seller(Base):
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()), index=True)
     name = Column(String(255), nullable=False, unique=True, index=True)
     platform = Column(String(100), nullable=False)  # e.g. "Amazon", "Flipkart"
-    rating = Column(Float, default=4.0)
+    rating = Column(Float, nullable=True)
     review_count = Column(Float, default=0)
-    is_verified = Column(Boolean, default=True)
+    is_verified = Column(Boolean, default=False)
     policy_summary = Column(String(500), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
@@ -30,11 +30,11 @@ class ProductPrice(Base):
     
     current_price = Column(Float, nullable=False, index=True)
     original_price = Column(Float, nullable=True)
-    discount_percentage = Column(Float, default=0.0)
+    discount_percentage = Column(Float, nullable=True)
     currency = Column(String(10), default="INR")
-    availability = Column(String(50), default="In Stock", index=True)  # "In Stock", "Out of Stock", "Limited"
-    shipping_cost = Column(Float, default=0.0)
-    estimated_delivery_days = Column(String(50), default="2-4 business days")
+    availability = Column(String(50), default="Not listed", index=True)
+    shipping_cost = Column(Float, nullable=True)
+    estimated_delivery_days = Column(String(50), nullable=True)
     
     last_updated = Column(DateTime, default=datetime.utcnow, nullable=False)
 

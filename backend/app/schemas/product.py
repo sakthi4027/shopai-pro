@@ -23,14 +23,14 @@ class SellerPriceSchema(BaseModel):
     id: str
     seller_name: str
     platform: str
-    seller_rating: float
+    seller_rating: Optional[float] = None
     current_price: float
     original_price: Optional[float] = None
-    discount_percentage: float = 0.0
+    discount_percentage: Optional[float] = None
     currency: str = "INR"
-    availability: str = "In Stock"
-    shipping_cost: float = 0.0
-    estimated_delivery: str = "2-4 days"
+    availability: str = "Not listed"
+    shipping_cost: Optional[float] = None
+    estimated_delivery: Optional[str] = None
 
 
 class ProductResponse(BaseModel):
@@ -43,14 +43,14 @@ class ProductResponse(BaseModel):
     main_image: Optional[str] = None
     product_url: Optional[str] = None
     source: str
-    rating: float = 0.0
-    review_count: int = 0
-    trust_score: float = 1.0
+    rating: Optional[float] = None
+    review_count: Optional[int] = None
+    trust_score: Optional[float] = None
     trust_warning: Optional[str] = None
-    is_verified: bool = True
+    is_verified: bool = False
     best_price: Optional[float] = None
     currency: str = "INR"
-    availability: str = "In Stock"
+    availability: str = "Not listed"
     specs: Optional[ProductSpecSchema] = None
     last_checked: datetime
 

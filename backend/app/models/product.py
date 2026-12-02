@@ -19,11 +19,11 @@ class Product(Base):
     source = Column(String(100), nullable=False, index=True)  # e.g. "Amazon India", "Flipkart", "Croma"
     
     # Aggregated metrics
-    rating = Column(Float, default=0.0)
-    review_count = Column(Integer, default=0)
-    trust_score = Column(Float, default=1.0)  # 0.0 to 1.0 from Trust Agent
+    rating = Column(Float, nullable=True)
+    review_count = Column(Integer, nullable=True)
+    trust_score = Column(Float, nullable=True)  # 0.0 to 1.0 from Trust Agent
     trust_warning = Column(String(500), nullable=True)
-    is_verified = Column(Boolean, default=True)
+    is_verified = Column(Boolean, default=False)
     
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

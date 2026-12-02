@@ -67,7 +67,7 @@ export const Navbar: React.FC = () => {
           </Link>
 
           {/* Navigation Links */}
-          <nav className="hidden md:flex items-center gap-1">
+          <nav className="hidden min-w-0 flex-1 items-center justify-center gap-1 overflow-x-auto md:flex">
             {navLinks.map((item) => {
               const Icon = item.icon;
               const active = isActive(item.to);
@@ -75,7 +75,7 @@ export const Navbar: React.FC = () => {
                 <Link
                   key={item.to}
                   to={item.to}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
                     active
                       ? 'bg-indigo-50 text-indigo-700'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'

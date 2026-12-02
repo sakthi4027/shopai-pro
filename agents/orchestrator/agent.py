@@ -71,6 +71,7 @@ class OrchestratorAgent:
         search_res = await self.searcher.run(workflow_context, on_event)
         workflow_context["search_results"] = search_res.data
         workflow_context["sources_status"] = search_res.data.get("sources_status", [])
+        workflow_context["merchant_sources"] = search_res.data.get("merchant_sources", [])
 
         # Step 3: Product Detail Extraction
         if on_event:
@@ -116,10 +117,53 @@ class OrchestratorAgent:
 
         # Step 10: Multi-Factor Recommendation & Ranking
         if on_event:
-            await on_event("Recommendation Agent", "progress", "Computing multi-factor scores (Match, Price, Performance, Reviews, Warranty)...", None)
+            await on_event("Recommendation Agent", "progress", "Ranking by query match and listed price...", None)
         rec_res = await self.recommendation_agent.run(workflow_context, on_event)
         ranked = rec_res.data.get("ranked_products", [])
         workflow_context["ranked_products"] = ranked
+        highlights = workflow_context["comparison_highlights"]
+        budget_max = workflow_context["plan"].get("budget_max")
+        required_count = len(workflow_context["plan"].get("required_features", []))
+
+        def requirements_confirmed(product):
+            if required_count == 0:
+                return product.get("score_match", 0) >= 30
+            return (
+                product.get("requirements_assessed", 0) == required_count
+                and product.get("requirements_match_score") == 100
+            )
+
+        qualified = [
+            product for product in ranked
+            if product.get("score_match", 0) >= 30
+            and requirements_confirmed(product)
+        ]
+        highlights["best_overall"] = qualified[0].get("name") if qualified else None
+        highlights["best_performance"] = None
+
+        suitable = [
+            product for product in ranked
+            if product.get("price", 0) > 0
+            and product.get("score_match", 0) >= 30
+            and (
+                requirements_confirmed(product)
+                if required_count else True
+            )
+            and (not budget_max or product["price"] <= budget_max * 1.1)
+        ]
+        cheapest = min(suitable, key=lambda product: product["price"], default=None)
+        highlights["cheapest_suitable"] = cheapest.get("name") if cheapest else None
+
+        value_candidates = [
+            product for product in suitable
+            if product.get("budget_status") == "Within Budget"
+        ]
+        best_value = max(
+            value_candidates,
+            key=lambda product: product.get("score_match", 0) / product["price"],
+            default=None,
+        )
+        highlights["best_value"] = best_value.get("name") if best_value else None
 
         # Step 11: Fact Verification
         if on_event:
@@ -148,6 +192,7 @@ class OrchestratorAgent:
             "comparison_highlights": workflow_context["comparison_highlights"],
             "rag_insight": rag_answer,
             "sources_status": workflow_context["sources_status"],
+            "merchant_sources": workflow_context["merchant_sources"],
             "conversational_content": conversational_content,
             "follow_up_suggestions": follow_ups,
             "transparency_statement": transparency,

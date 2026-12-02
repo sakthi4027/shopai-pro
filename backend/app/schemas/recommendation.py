@@ -10,10 +10,10 @@ class RecommendationItem(BaseModel):
     score_overall: float
     score_match: float
     score_price: float
-    score_performance: float
+    score_spec_coverage: Optional[float] = None
     score_reviews: float
     badge: Optional[str] = None
-    budget_status: str = "Within Budget"
+    budget_status: str = "Not assessed"
     explanation: str
     breakdown: Dict[str, Any] = {}
 

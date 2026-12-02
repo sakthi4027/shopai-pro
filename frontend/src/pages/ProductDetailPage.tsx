@@ -2,8 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { 
   Star, 
-  ShieldCheck, 
-  Truck, 
+  Package,
   Cpu, 
   HardDrive, 
   Battery, 
@@ -21,7 +20,6 @@ export const ProductDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [loading, setLoading] = useState(true);
   const [product, setProduct] = useState<any>(null);
-  const [reviewAnalysis, setReviewAnalysis] = useState<any>(null);
   const [showCheckout, setShowCheckout] = useState(false);
   const [selectedSeller, setSelectedSeller] = useState<any>(null);
   const [alertTargetPrice, setAlertTargetPrice] = useState<number | ''>('');
@@ -30,13 +28,9 @@ export const ProductDetailPage: React.FC = () => {
   useEffect(() => {
     if (!id) return;
     setLoading(true);
-    Promise.all([
-      api.getProductDetail(id),
-      api.getReviewAnalysis(id).catch(() => null)
-    ])
-      .then(([prod, review]) => {
+    api.getProductDetail(id)
+      .then((prod) => {
         setProduct(prod);
-        setReviewAnalysis(review);
         if (prod.prices?.length) {
           setSelectedSeller(prod.prices[0]);
           setAlertTargetPrice(Math.round(prod.prices[0].current_price * 0.95));
@@ -81,13 +75,20 @@ export const ProductDetailPage: React.FC = () => {
         {/* Left: Product Image & Trust Badge */}
         <div className="space-y-4">
           <div className="relative rounded-3xl overflow-hidden border border-slate-200 bg-white h-96 shadow-sm">
-            <img
-              src={product.main_image || "https://images.unsplash.com/photo-1603302576837-37561b2e2302?auto=format&fit=crop&w=800&q=80"}
-              alt={product.name}
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute top-4 left-4 bg-emerald-600 text-white text-xs font-bold px-3 py-1 rounded-full shadow-md flex items-center gap-1">
-              <ShieldCheck className="w-4 h-4" /> Authenticity Verified
+            {product.main_image ? (
+              <img
+                src={product.main_image}
+                alt={product.name}
+                className="w-full h-full object-contain"
+              />
+            ) : (
+              <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-400">
+                <Package className="h-12 w-12" />
+                <span className="text-sm">Product image unavailable</span>
+              </div>
+            )}
+            <div className="absolute top-4 left-4 bg-slate-700/90 text-white text-xs font-bold px-3 py-1 rounded-full shadow-md">
+              Not independently verified
             </div>
           </div>
 
@@ -95,19 +96,19 @@ export const ProductDetailPage: React.FC = () => {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <div className="p-3 bg-white rounded-xl border border-slate-200">
               <span className="text-slate-400 block mb-1">RAM</span>
-              <span className="font-bold text-slate-900">{product.specs?.ram_gb || 32}GB DDR5</span>
+              <span className="font-bold text-slate-900">{product.specs?.ram_gb ? `${product.specs.ram_gb}GB` : "Not listed"}</span>
             </div>
             <div className="p-3 bg-white rounded-xl border border-slate-200">
               <span className="text-slate-400 block mb-1">Storage</span>
-              <span className="font-bold text-slate-900">{product.specs?.storage_gb || 1024}GB SSD</span>
+              <span className="font-bold text-slate-900">{product.specs?.storage_gb ? `${product.specs.storage_gb}GB` : "Not listed"}</span>
             </div>
             <div className="p-3 bg-white rounded-xl border border-slate-200">
               <span className="text-slate-400 block mb-1">Battery</span>
-              <span className="font-bold text-slate-900">~{product.specs?.battery_life_hours || 8} Hours</span>
+              <span className="font-bold text-slate-900">{product.specs?.battery_life_hours ? `${product.specs.battery_life_hours} Hours` : "Not listed"}</span>
             </div>
             <div className="p-3 bg-white rounded-xl border border-slate-200">
               <span className="text-slate-400 block mb-1">Warranty</span>
-              <span className="font-bold text-slate-900">{product.specs?.warranty_months || 12} Months</span>
+              <span className="font-bold text-slate-900">{product.specs?.warranty_months ? `${product.specs.warranty_months} Months` : "Not listed"}</span>
             </div>
           </div>
         </div>
@@ -115,18 +116,16 @@ export const ProductDetailPage: React.FC = () => {
         {/* Right: Pricing, Buy Button, Alert */}
         <div className="space-y-6">
           <div>
-            <span className="text-xs font-bold text-indigo-600 uppercase tracking-wider">{product.brand}</span>
+            <span className="text-xs font-bold text-indigo-600 uppercase tracking-wider">{product.brand || "Brand not listed"}</span>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1 mb-2">
               {product.name}
             </h1>
             <div className="flex items-center gap-3 text-sm text-slate-500">
-              <span className="flex items-center gap-1 font-bold text-amber-500">
-                <Star className="w-4 h-4 fill-current" /> {product.rating}
-              </span>
-              <span>•</span>
-              <span>{product.review_count} verified ratings</span>
-              <span>•</span>
-              <span className="text-emerald-600 font-semibold">{product.availability}</span>
+              {product.rating != null && product.rating > 0 && <span className="flex items-center gap-1 font-bold text-amber-500">
+                <Star className="w-4 h-4 fill-current" /> {product.rating.toFixed(1)}
+              </span>}
+              {product.review_count != null && product.review_count > 0 && <span>{product.review_count.toLocaleString()} listed reviews</span>}
+              <span className="text-slate-600">{product.availability || "Availability not listed"}</span>
             </div>
           </div>
 
@@ -134,20 +133,21 @@ export const ProductDetailPage: React.FC = () => {
           <div className="p-6 bg-slate-50 rounded-2xl border border-slate-200 space-y-4">
             <div className="flex items-baseline gap-3">
               <span className="text-3xl font-black text-slate-900">
-                ₹{selectedSeller?.current_price?.toLocaleString() || product.best_price?.toLocaleString()}
+                {selectedSeller?.current_price != null
+                  ? `₹${selectedSeller.current_price.toLocaleString()}`
+                  : product.best_price != null
+                    ? `₹${product.best_price.toLocaleString()}`
+                    : "Price not listed"}
               </span>
               {selectedSeller?.original_price && selectedSeller.original_price > selectedSeller.current_price && (
                 <span className="text-base text-slate-400 line-through">
                   ₹{selectedSeller.original_price.toLocaleString()}
                 </span>
               )}
-              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                Free Delivery
-              </span>
             </div>
 
             <p className="text-xs text-slate-500">
-              Inclusive of all taxes (GST). Official manufacturer on-site service warranty.
+              Confirm shipping, taxes, and warranty details on the seller listing.
             </p>
 
             <button
@@ -186,16 +186,16 @@ export const ProductDetailPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Verified Price History Chart */}
+      {/* Source-backed Price History Chart */}
       {product.price_history?.length > 0 && (
         <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                <TrendingDown className="w-5 h-5 text-indigo-600" /> Verified Historical Price Trend
+                <TrendingDown className="w-5 h-5 text-indigo-600" /> Source-backed Price History
               </h3>
               <p className="text-xs text-slate-500">
-                Observed price snapshots over time. AI never claims historical lowest without verified timestamp data.
+                Stored price snapshots with a recorded source.
               </p>
             </div>
           </div>
@@ -216,46 +216,15 @@ export const ProductDetailPage: React.FC = () => {
         </div>
       )}
 
-      {/* Review Sentiment Analysis Section */}
-      {reviewAnalysis && (
-        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-6">
-          <h3 className="font-bold text-slate-900 text-base">
-            Review Analysis & Aspect Breakdown
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-100">
-              <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider block mb-2">
-                Positive Themes ({reviewAnalysis.sentiment_positive_pct}%)
-              </span>
-              <ul className="text-xs text-emerald-950 space-y-1">
-                {reviewAnalysis.positive_themes?.map((t: string, i: number) => (
-                  <li key={i}>✓ {t}</li>
-                ))}
-              </ul>
-            </div>
-            <div className="p-4 bg-amber-50 rounded-2xl border border-amber-100">
-              <span className="text-xs font-bold text-amber-800 uppercase tracking-wider block mb-2">
-                Common Complaints ({reviewAnalysis.sentiment_negative_pct}%)
-              </span>
-              <ul className="text-xs text-amber-950 space-y-1">
-                {reviewAnalysis.common_complaints?.map((t: string, i: number) => (
-                  <li key={i}>• {t}</li>
-                ))}
-              </ul>
-            </div>
-            <div className="p-4 bg-rose-50 rounded-2xl border border-rose-100">
-              <span className="text-xs font-bold text-rose-800 uppercase tracking-wider block mb-2">
-                Important Warnings
-              </span>
-              <ul className="text-xs text-rose-950 space-y-1">
-                {reviewAnalysis.important_warnings?.map((t: string, i: number) => (
-                  <li key={i}>⚠️ {t}</li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </div>
+      {!product.price_history?.length && (
+        <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
+          No source-backed price history is available for this product.
+        </p>
       )}
+
+      <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
+        Review analysis is unavailable until source-backed review data is retrieved.
+      </p>
 
       {/* Human Approval Modal */}
       <HumanApprovalModal

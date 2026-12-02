@@ -31,14 +31,6 @@ import {
   CheckCircle2,
   Trash2
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  Tooltip
-} from 'recharts';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { RobotAvatar } from '../components/common/RobotAvatar';
@@ -253,85 +245,37 @@ export function ShopAIProPage() {
   const activeQuery = latestUserMessage?.content || pendingQuery || "Real-time Shopping Assistant";
 
   // Dynamic Query Understanding from real-time query & active constraints
-  const deriveQueryUnderstanding = (q: string, prods: ChatProductItem[]) => {
-    const qLower = q.toLowerCase();
-    let productType = "Consumer Electronics";
-    let budget = "Best Value";
-    let keySpec = "Verified Authentic";
-    let useCase = "General Everyday & High Performance";
+  const queryMeta = (() => {
+    const budgetMatch = activeQuery.match(/(?:under|below|less than|within)\s*(?:rs\.?|inr|₹)?\s*([0-9,]+)/i);
+    const specs = currentProducts[0]?.specifications || {};
+    const listedSpecs = [
+      specs.cpu,
+      specs.ram_gb ? `${specs.ram_gb}GB RAM` : undefined,
+      specs.storage_gb ? `${specs.storage_gb}GB storage` : undefined,
+      specs.gpu,
+      specs.battery_life_hours ? `${specs.battery_life_hours}h listed battery life` : undefined,
+    ].filter(Boolean);
 
-    if (prods.length > 0) {
-      const p0 = prods[0];
-      const s: any = p0.specifications || {};
-      if (p0.category === 'laptop' || qLower.includes('laptop')) {
-        productType = "Gaming Laptop";
-        keySpec = s.ram_gb ? `${s.ram_gb}GB RAM / ${s.gpu || 'RTX GPU'}` : "16GB RAM / RTX 4060";
-        useCase = "Gaming & High Performance Creation";
-      } else if (p0.category === 'mobile' || qLower.includes('phone') || qLower.includes('galaxy') || qLower.includes('iphone')) {
-        productType = "Smartphone";
-        keySpec = s.ram_gb ? `${s.ram_gb}GB RAM • ${s.storage_gb || 256}GB` : "5G / OIS Camera";
-        useCase = "Photography, 5G & Multitasking";
-      } else if (p0.category === 'shoes' || qLower.includes('shoe') || qLower.includes('running')) {
-        productType = "Running Shoes";
-        keySpec = s.cushioning || "Cushioned EVA Foam";
-        useCase = "Road Running & Athletic Training";
-      } else if (qLower.includes('fryer')) {
-        productType = "Air Fryer";
-        keySpec = "4.2L - 5.7L Rapid Air";
-        useCase = "Oil-Free Rapid Healthy Cooking";
-      } else if (qLower.includes('chair')) {
-        productType = "Ergonomic Office Chair";
-        keySpec = "Lumbar Support & Mesh";
-        useCase = "Ergonomic Work From Home Comfort";
-      }
-    }
-
-    const priceMatch = q.match(/(?:under|below|less than|within)?\s*(?:rs\.?|inr|₹)?\s*([0-9,]{4,7})/i);
-    if (priceMatch) {
-      budget = `≤ ₹${parseInt(priceMatch[1].replace(/,/g, '')).toLocaleString()}`;
-    } else if (prods.length > 0) {
-      const maxP = Math.max(...prods.map(p => p.price));
-      budget = `≤ ₹${Math.round(maxP * 1.05).toLocaleString()}`;
-    }
-
-    return { productType, budget, keySpec, useCase };
-  };
-
-  const queryMeta = deriveQueryUnderstanding(activeQuery, currentProducts);
-
-  // Dynamic AI Value Scores calculated from real data
-  const getAiScore = (idx: number, p: ChatProductItem) => {
-    if (!p) return 90;
-    const base = Math.round((p.rating || 4.5) * 18);
-    const bonus = idx === 0 ? 11 : idx === 1 ? 8 : 10;
-    return Math.min(99, Math.max(75, base + bonus));
-  };
-
-  const getCardBadge = (idx: number) => {
-    if (idx === 0) return { label: "Best Overall", color: "from-purple-600 to-indigo-600", icon: Trophy };
-    if (idx === 1) return { label: "Best Value", color: "from-blue-600 to-cyan-600", icon: Crown };
-    return { label: "High Performance", color: "from-indigo-600 to-violet-600", icon: Zap };
-  };
+    return {
+      productType: currentProducts[0]?.category || "Not identified",
+      budget: budgetMatch
+        ? `≤ ₹${parseInt(budgetMatch[1].replace(/,/g, ''), 10).toLocaleString()}`
+        : "Not specified",
+      keySpec: listedSpecs.length ? listedSpecs.join(" • ") : "Not listed",
+      useCase: "Not specified",
+    };
+  })();
 
   const formatSpecsSummary = (p: ChatProductItem) => {
-    const s: any = p.specifications || {};
-    if (p.category === 'laptop' || (!p.category && s.cpu)) {
-      const cpu = s.cpu || s.processor || "High Performance Processor";
-      const ram = s.ram_gb ? `${s.ram_gb}GB` : "16GB";
-      const gpu = s.gpu || "Dedicated Graphics";
-      const storage = s.storage_gb ? `${s.storage_gb >= 1024 ? (s.storage_gb / 1024) + 'TB' : s.storage_gb + 'GB'}` : "1TB SSD";
-      return `${cpu} • ${ram} • ${gpu} • ${storage}`;
-    }
-    if (p.category === 'mobile' || p.subcategory === 'mobile-phones') {
-      const proc = s.processor || 'Octa-Core Processor';
-      const ram = s.ram_gb ? `${s.ram_gb}GB RAM` : '8GB RAM';
-      const bat = s.battery_mah ? `${s.battery_mah}mAh` : '5000mAh';
-      return `${proc} • ${ram} • ${bat}`;
-    }
-    if (p.category === 'shoes' || p.subcategory === 'footwear') {
-      return `${s.cushioning || 'Responsive Cushioning'} • Road Grip • Breathable`;
-    }
-    return `Verified Authentic • Official Warranty`;
+    const s = p.specifications || {};
+    const listedSpecs = [
+      s.cpu,
+      s.ram_gb ? `${s.ram_gb}GB RAM` : undefined,
+      s.gpu,
+      s.storage_gb ? `${s.storage_gb >= 1024 ? s.storage_gb / 1024 + 'TB' : s.storage_gb + 'GB'} storage` : undefined,
+      s.battery_life_hours ? `${s.battery_life_hours}h listed battery life` : undefined,
+    ].filter(Boolean);
+    return listedSpecs.length ? listedSpecs.join(" • ") : "No specifications listed";
   };
 
   // Parse any AI answer into strictly formatted Key Points (no paragraphs)
@@ -370,7 +314,7 @@ export function ShopAIProPage() {
     if (topP) {
       points.push({
         title: "Top Pick & Recommendation",
-        text: `${topP.name} (₹${topP.price.toLocaleString()}) — Ranked #1 for verified specifications, build quality and value.`
+        text: `${topP.name} (₹${topP.price.toLocaleString()}) — First in the current query-match ranking.`
       });
 
       const hardwareParts: string[] = [];
@@ -389,14 +333,16 @@ export function ShopAIProPage() {
       }
 
       points.push({
-        title: "Pricing & Budget Fit",
-        text: `Best live price at ₹${topP.price.toLocaleString()}${topP.original_price ? ` (MRP ₹${topP.original_price.toLocaleString()})` : ''} with verified merchant stock.`
+        title: "Listing Price",
+        text: `The current result lists ₹${topP.price.toLocaleString()}${topP.original_price ? ` as the current price, with ₹${topP.original_price.toLocaleString()} listed as the original price` : ''}. Stock is not independently verified.`
       });
 
-      points.push({
-        title: "Customer Rating Verdict",
-        text: `Rated ⭐ ${topP.rating || 4.5}/5 from ${(topP.review_count || 1200).toLocaleString()} verified buyer reviews.`
-      });
+      if (topP.rating != null || topP.review_count != null) {
+        points.push({
+          title: "Listing Rating",
+          text: `${topP.rating != null ? `Rating: ${topP.rating.toFixed(1)}/5` : "Rating not listed"}${topP.review_count != null ? ` from ${topP.review_count.toLocaleString()} reviews` : ""}.`
+        });
+      }
     } else {
       const sentences = content
         .replace(/🤖\s*\*\*ShopAI Assistant:\*\*/g, '')
@@ -414,22 +360,6 @@ export function ShopAIProPage() {
 
     return points;
   };
-
-  // Real-time Sparkline Generator from active product price
-  const generateRealTimeSparkline = (basePrice: number) => {
-    const p = basePrice > 0 ? basePrice : 79990;
-    return [
-      { day: 'Day 1', price: Math.round(p * 1.05) },
-      { day: 'Day 5', price: Math.round(p * 1.03) },
-      { day: 'Day 10', price: Math.round(p * 1.01) },
-      { day: 'Day 15', price: Math.round(p * 1.02) },
-      { day: 'Day 20', price: Math.round(p * 0.98) },
-      { day: 'Day 25', price: Math.round(p * 1.0) },
-      { day: 'Day 30', price: p }
-    ];
-  };
-
-  const activeSparklineData = generateRealTimeSparkline(currentProducts[0]?.price || 79990);
 
   // Real-time Price Alert Action
   const handleSetPriceAlert = async () => {
@@ -784,20 +714,20 @@ export function ShopAIProPage() {
                       {prods.length > 0 ? (
                         <div className="space-y-1.5">
                           <p className="text-xs sm:text-sm font-bold text-slate-900">
-                            Verified Results — Key Highlights:
+                            Search Results:
                           </p>
                           <div className="text-xs text-slate-700 space-y-1">
                             <div className="flex items-center gap-1.5">
                               <span className="w-1.5 h-1.5 rounded-full bg-purple-600 shrink-0"></span>
-                              <span>Found {prods.length} authentic live options matching your query</span>
+                              <span>Found {prods.length} products in the current search response.</span>
                             </div>
                             <div className="flex items-center gap-1.5">
                               <span className="w-1.5 h-1.5 rounded-full bg-purple-600 shrink-0"></span>
-                              <span>Ranked by verified hardware specs, live prices & customer reviews</span>
+                              <span>Ranked by query relevance; missing details are not filled in.</span>
                             </div>
                             <div className="flex items-center gap-1.5">
                               <span className="w-1.5 h-1.5 rounded-full bg-purple-600 shrink-0"></span>
-                              <span>All direct merchant links verified and active</span>
+                              <span>Open each listing to confirm current price, availability, and details.</span>
                             </div>
                           </div>
                         </div>
@@ -826,7 +756,7 @@ export function ShopAIProPage() {
                       </div>
                       <div className="text-[11px] font-bold text-emerald-600 flex items-center gap-1">
                         <Check className="w-3.5 h-3.5 stroke-[3]" />
-                        <span>Verified Complete</span>
+                        <span>Search Complete</span>
                       </div>
                     </div>
 
@@ -889,18 +819,18 @@ export function ShopAIProPage() {
                           <Sparkles className="w-3.5 h-3.5 fill-purple-600" />
                         </div>
                         <p className="text-xs sm:text-sm font-semibold text-slate-800 leading-relaxed pt-1">
-                          Here are the top ranked products based on real-time specs, customer reviews and value for money:
+                          Search results are ranked by how well their listed details match your query. Missing details are not estimated.
                         </p>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                         {prods.slice(0, 3).map((p, pIdx) => {
-                          const badgeConfig = getCardBadge(pIdx);
                           const isSaved = savedProducts.includes(p.name);
                           const directUrl = getProperProductUrl(p);
-                          const mrpPrice = p.original_price || Math.round(p.price * 1.15);
-                          const discountPct = Math.round(((mrpPrice - p.price) / mrpPrice) * 100);
-                          const aiScore = getAiScore(pIdx, p);
+                          const mrpPrice = p.original_price;
+                          const discountPct = mrpPrice != null && mrpPrice > p.price
+                            ? Math.round(((mrpPrice - p.price) / mrpPrice) * 100)
+                            : 0;
 
                           return (
                             <div
@@ -909,10 +839,11 @@ export function ShopAIProPage() {
                             >
                               <div>
                                 <div className="flex items-center justify-between mb-2.5">
-                                  <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full text-white bg-gradient-to-r ${badgeConfig.color} shadow-2xs`}>
-                                    <badgeConfig.icon className="w-3 h-3" />
-                                    <span>{p.badge || badgeConfig.label}</span>
-                                  </span>
+                                  {p.badge && (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full text-slate-700 bg-slate-100 border border-slate-200">
+                                      <span>{p.badge}</span>
+                                    </span>
+                                  )}
 
                                   <button
                                     type="button"
@@ -927,7 +858,7 @@ export function ShopAIProPage() {
                                 <div
                                   onClick={() => window.open(directUrl, '_blank')}
                                   className="h-32 w-full rounded-xl bg-slate-50 flex items-center justify-center p-2 mb-2.5 overflow-hidden cursor-pointer relative group-hover:bg-slate-100/60 transition-colors"
-                                  title="Click to view verified store listing"
+                                  title="Open product listing"
                                 >
                                   <img
                                     src={getSafeProductImage(p)}
@@ -947,22 +878,25 @@ export function ShopAIProPage() {
                                 <p className="text-[11px] font-medium text-slate-500 line-clamp-1 mt-0.5">
                                   {formatSpecsSummary(p)}
                                 </p>
+                                {p.discovery_source && <p className="mt-0.5 text-[10px] text-slate-400">
+                                  Source: {p.discovery_source}
+                                </p>}
 
-                                <div className="flex items-center gap-1.5 mt-1.5 text-xs">
+                                {(p.rating != null || p.review_count != null) && <div className="flex items-center gap-1.5 mt-1.5 text-xs">
                                   <div className="flex items-center text-amber-500 font-bold">
                                     <Star className="w-3.5 h-3.5 fill-amber-500 mr-1" />
-                                    <span>{p.rating || 4.5}</span>
+                                    <span>{p.rating != null ? p.rating.toFixed(1) : "Rating not listed"}</span>
                                   </div>
-                                  <span className="text-slate-400 font-normal text-[11px]">
-                                    ({(p.review_count || 1200).toLocaleString()} reviews)
-                                  </span>
-                                </div>
+                                  {p.review_count != null && <span className="text-slate-400 font-normal text-[11px]">
+                                    ({p.review_count.toLocaleString()} reviews)
+                                  </span>}
+                                </div>}
 
                                 <div className="flex items-baseline gap-2 mt-2">
                                   <span className="text-base font-extrabold text-slate-900">
                                     ₹{p.price.toLocaleString()}
                                   </span>
-                                  {mrpPrice > p.price && (
+                                  {mrpPrice != null && mrpPrice > p.price && (
                                     <>
                                       <span className="text-xs text-slate-400 line-through">
                                         ₹{mrpPrice.toLocaleString()}
@@ -974,12 +908,12 @@ export function ShopAIProPage() {
                                   )}
                                 </div>
 
-                                <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100 text-xs">
-                                  <span className="text-[11px] font-bold text-slate-600">AI Value Score</span>
+                                {p.score_overall != null && <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100 text-xs">
+                                  <span className="text-[11px] font-bold text-slate-600">Query match score</span>
                                   <span className="bg-emerald-100 text-emerald-800 font-extrabold px-2 py-0.5 rounded-md text-[11px]">
-                                    {aiScore}/100
+                                    {Math.round(p.score_overall)}/100
                                   </span>
-                                </div>
+                                </div>}
                               </div>
 
                               <div className="flex items-center gap-2 mt-3 pt-1">
@@ -1186,17 +1120,17 @@ export function ShopAIProPage() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
                     <span className="text-purple-600 text-sm">🎯</span>
-                    <span>Query Understanding</span>
+                    <span>Search Details</span>
                   </div>
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                     <Check className="w-2.5 h-2.5 stroke-[3]" />
-                    <span>Interpreted</span>
+                    <span>From query/results</span>
                   </span>
                 </div>
 
                 <div className="space-y-1.5 text-xs">
                   <div className="flex justify-between items-center py-0.5 border-b border-slate-100">
-                    <span className="text-slate-500 font-medium">Product Type</span>
+                    <span className="text-slate-500 font-medium">Result category</span>
                     <span className="font-bold text-slate-800">{queryMeta.productType}</span>
                   </div>
                   <div className="flex justify-between items-center py-0.5 border-b border-slate-100">
@@ -1204,39 +1138,39 @@ export function ShopAIProPage() {
                     <span className="font-bold text-slate-800">{queryMeta.budget}</span>
                   </div>
                   <div className="flex justify-between items-center py-0.5 border-b border-slate-100">
-                    <span className="text-slate-500 font-medium">RAM / Key Spec</span>
+                    <span className="text-slate-500 font-medium">Top result specs</span>
                     <span className="font-bold text-slate-800">{queryMeta.keySpec}</span>
                   </div>
                   <div className="flex justify-between items-center py-0.5">
-                    <span className="text-slate-500 font-medium">Use Case</span>
+                    <span className="text-slate-500 font-medium">Use case</span>
                     <span className="font-bold text-slate-800 text-[11px] text-right">{queryMeta.useCase}</span>
                   </div>
                 </div>
               </div>
 
-              {/* Section 2: Real-Time Key Takeaways */}
+              {/* Section 2: Search result summary */}
               <div className="bg-white border border-slate-100 rounded-2xl p-3.5 space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
                   <BarChart3 className="w-3.5 h-3.5 text-purple-600" />
-                  <span>Key Takeaways</span>
+                  <span>Search Summary</span>
                 </div>
 
                 <div className="space-y-2 text-xs text-slate-700 leading-snug">
                   <div className="flex items-start gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3] shrink-0 mt-0.5" />
-                    <span>Found {currentProducts.length} verified live product matches for your query.</span>
+                    <span>Found {currentProducts.length} product results in this search.</span>
                   </div>
                   <div className="flex items-start gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3] shrink-0 mt-0.5" />
-                    <span>{currentProducts[0]?.name || "Top pick"} delivers leading performance in this category.</span>
+                    <span>{currentProducts[0]?.name ? `First ranked result: ${currentProducts[0].name}.` : "No results are available yet."}</span>
                   </div>
                   <div className="flex items-start gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3] shrink-0 mt-0.5" />
-                    <span>All options are strictly within your {queryMeta.budget} budget.</span>
+                    <span>{currentProducts.some(p => p.budget_status) ? `${currentProducts.filter(p => p.budget_status === "Within Budget").length} result(s) are marked within budget.` : "Budget fit has not been assessed for these results."}</span>
                   </div>
                   <div className="flex items-start gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3] shrink-0 mt-0.5" />
-                    <span>{currentProducts[0]?.name || "Top recommendation"} offers the best overall value score and verified reviews.</span>
+                    <span>Unlisted ratings, stock, and specifications are not inferred.</span>
                   </div>
                 </div>
               </div>
@@ -1274,7 +1208,7 @@ export function ShopAIProPage() {
                             const s: any = p.specifications || {};
                             return (
                               <td key={idx} className="py-1 text-center font-medium px-1 text-[10px]">
-                                {s.cpu || s.processor || "Standard"}
+                                {s.cpu || s.processor || "Not listed"}
                               </td>
                             );
                           })}
@@ -1285,7 +1219,7 @@ export function ShopAIProPage() {
                             const s: any = p.specifications || {};
                             return (
                               <td key={idx} className="py-1 text-center font-medium px-1 text-[10px]">
-                                {s.gpu || (p.category === 'mobile' ? 'Adreno GPU' : "Integrated")}
+                                {s.gpu || "Not listed"}
                               </td>
                             );
                           })}
@@ -1296,7 +1230,7 @@ export function ShopAIProPage() {
                             const s: any = p.specifications || {};
                             return (
                               <td key={idx} className="py-1 text-center font-medium px-1">
-                                {s.ram_gb ? `${s.ram_gb}GB` : "Standard"}
+                                {s.ram_gb ? `${s.ram_gb}GB` : "Not listed"}
                               </td>
                             );
                           })}
@@ -1307,7 +1241,7 @@ export function ShopAIProPage() {
                             const s: any = p.specifications || {};
                             return (
                               <td key={idx} className="py-1 text-center font-medium px-1 text-[10px]">
-                                {s.storage_gb ? (s.storage_gb >= 1024 ? `${s.storage_gb / 1024}TB` : `${s.storage_gb}GB`) : "Standard"}
+                                {s.storage_gb ? (s.storage_gb >= 1024 ? `${s.storage_gb / 1024}TB` : `${s.storage_gb}GB`) : "Not listed"}
                               </td>
                             );
                           })}
@@ -1315,14 +1249,14 @@ export function ShopAIProPage() {
                         <tr>
                           <td className="py-1 font-semibold text-slate-500">Rating</td>
                           {currentProducts.slice(0, 3).map((p, idx) => (
-                            <td key={idx} className="py-1 text-center font-bold text-amber-600 px-1">⭐ {p.rating || 4.5}</td>
+                            <td key={idx} className="py-1 text-center font-bold text-amber-600 px-1">{p.rating != null ? `⭐ ${p.rating.toFixed(1)}` : "Not listed"}</td>
                           ))}
                         </tr>
                         <tr>
-                          <td className="py-1 font-semibold text-slate-500">AI Score</td>
+                          <td className="py-1 font-semibold text-slate-500">Query match</td>
                           {currentProducts.slice(0, 3).map((p, idx) => (
                             <td key={idx} className="py-1 text-center font-extrabold text-emerald-800 px-1">
-                              <span className="bg-emerald-100 px-1 py-0.5 rounded text-[10px]">{getAiScore(idx, p)}/100</span>
+                              <span className="bg-emerald-100 px-1 py-0.5 rounded text-[10px]">{p.score_overall != null ? `${Math.round(p.score_overall)}/100` : "Not assessed"}</span>
                             </td>
                           ))}
                         </tr>
@@ -1332,36 +1266,19 @@ export function ShopAIProPage() {
                 </div>
               )}
 
-              {/* Section 4: Real-Time Price Trend & Alert */}
+              {/* Section 4: Price alert */}
               <div className="bg-white border border-slate-100 rounded-2xl p-3.5 space-y-2.5">
                 <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
                   <span className="text-purple-600 text-sm">📈</span>
-                  <span>Price Trend & Alert</span>
+                  <span>Price Alert</span>
                 </div>
                 <p className="text-[11px] text-slate-500 leading-snug">
                   Get notified when the price drops below your target threshold.
                 </p>
 
-                {/* Real-time Dynamic Sparkline */}
-                <div className="h-16 w-full -mx-2">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={activeSparklineData}>
-                      <defs>
-                        <linearGradient id="priceSparkReal" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#8B5CF6" stopOpacity={0.4} />
-                          <stop offset="100%" stopColor="#8B5CF6" stopOpacity={0.0} />
-                        </linearGradient>
-                      </defs>
-                      <Area
-                        type="monotone"
-                        dataKey="price"
-                        stroke="#8B5CF6"
-                        strokeWidth={2}
-                        fill="url(#priceSparkReal)"
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
+                <p className="rounded-lg bg-slate-50 p-2 text-[11px] text-slate-500">
+                  Price history is not available for these results yet.
+                </p>
 
                 <button
                   type="button"
@@ -1402,8 +1319,8 @@ export function ShopAIProPage() {
                       <span className="font-semibold text-slate-800">{formatSpecsSummary(p)}</span>
                     </div>
                     <div className="flex justify-between text-slate-600">
-                      <span>AI Score:</span>
-                      <span className="font-extrabold text-emerald-700">{getAiScore(idx, p)}/100</span>
+                      <span>Query match:</span>
+                      <span className="font-extrabold text-emerald-700">{p.score_overall != null ? `${Math.round(p.score_overall)}/100` : "Not assessed"}</span>
                     </div>
                   </div>
                   <button
@@ -1434,7 +1351,7 @@ export function ShopAIProPage() {
                   ? latestAssistantMessage.follow_up_suggestions
                   : [
                     `Compare battery life and thermals for these ${queryMeta.productType.toLowerCase()}s`,
-                    `Which of these options has the best verified warranty?`,
+                    `What warranty information is listed for these options?`,
                     `Are there any upcoming price drops or bank card discounts for these models?`
                   ]
                 ).map((sugText, sIdx) => (

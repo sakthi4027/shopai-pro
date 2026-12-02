@@ -66,7 +66,7 @@ async def list_products(
             is_verified=p.is_verified,
             best_price=best_price_row.current_price if best_price_row else None,
             currency=best_price_row.currency if best_price_row else "INR",
-            availability=best_price_row.availability if best_price_row else "In Stock",
+            availability=best_price_row.availability if best_price_row else "Not listed",
             specs=ProductSpecSchema(
                 ram_gb=spec.ram_gb,
                 storage_gb=spec.storage_gb,
@@ -122,10 +122,21 @@ async def get_product_detail(product_id: str, db: AsyncSession = Depends(get_db)
         ))
 
     # Load Price History
-    hist_stmt = select(PriceHistory).where(PriceHistory.product_id == p.id).order_by(PriceHistory.recorded_at.asc())
+    hist_stmt = (
+        select(PriceHistory)
+        .where(PriceHistory.product_id == p.id, PriceHistory.source.is_not(None))
+        .order_by(PriceHistory.recorded_at.asc())
+    )
     hist_res = await db.execute(hist_stmt)
     hist_rows = hist_res.scalars().all()
-    history_data = [{"date": h.recorded_at.strftime("%Y-%m-%d"), "price": h.price} for h in hist_rows]
+    history_data = [
+        {
+            "date": h.recorded_at.strftime("%Y-%m-%d"),
+            "price": h.price,
+            "source": h.source,
+        }
+        for h in hist_rows
+    ]
 
     return ProductDetailResponse(
         id=p.id,
@@ -144,7 +155,7 @@ async def get_product_detail(product_id: str, db: AsyncSession = Depends(get_db)
         is_verified=p.is_verified,
         best_price=best_price,
         currency="INR",
-        availability="In Stock",
+        availability="Not listed",
         specs=ProductSpecSchema(
             ram_gb=spec.ram_gb,
             storage_gb=spec.storage_gb,

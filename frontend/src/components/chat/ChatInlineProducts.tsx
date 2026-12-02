@@ -46,13 +46,16 @@ export function ChatInlineProducts({
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
         {topItems.map((product, idx) => {
           const targetUrl = getProperProductUrl(product);
-          const sellerName = product.lowest_price_seller || product.seller || product.source || 'Authorized Store';
+          const sellerName = product.lowest_price_seller || product.seller || 'Seller not listed';
           const price = product.lowest_price || product.price || 0;
-          const origPrice = product.original_price || Math.round(price * 1.18);
-          const discount = origPrice > price ? Math.round(((origPrice - price) / origPrice) * 100) : 0;
+          const origPrice = product.original_price;
+          const hasOriginalPrice = origPrice != null && origPrice > price;
+          const discount = hasOriginalPrice && origPrice != null
+            ? Math.round(((origPrice - price) / origPrice) * 100)
+            : 0;
           const saved = isProductSaved ? isProductSaved(product.name) : false;
 
-          let badge = product.badge || (idx === 0 ? 'Best Overall' : idx === 1 ? 'Best Value' : idx === 2 ? 'Top Rated' : 'Recommended');
+          const badge = product.badge;
 
           return (
             <div
@@ -62,10 +65,12 @@ export function ChatInlineProducts({
               <div>
                 {/* Header badge & save */}
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100 flex items-center gap-1">
-                    <Sparkles className="w-2.5 h-2.5 text-indigo-600" />
-                    <span>{badge}</span>
-                  </span>
+                  {badge && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100 flex items-center gap-1">
+                      <Sparkles className="w-2.5 h-2.5 text-indigo-600" />
+                      <span>{badge}</span>
+                    </span>
+                  )}
 
                   {onSave && (
                     <button
@@ -101,7 +106,7 @@ export function ChatInlineProducts({
 
                 {/* Title & Brand */}
                 <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-600">
-                  {product.brand || 'Verified Brand'}
+                  {product.brand || 'Brand not listed'}
                 </div>
                 <h4
                   onClick={() => window.open(targetUrl, '_blank')}
@@ -112,23 +117,21 @@ export function ChatInlineProducts({
                 </h4>
 
                 {/* Rating & Reviews */}
-                <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-slate-600">
+                {(product.rating != null || product.review_count != null || product.availability) && <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-slate-600">
                   <div className="flex items-center text-amber-500 font-bold">
                     <Star className="w-3 h-3 fill-amber-500 mr-0.5" />
-                    <span>{product.rating ? product.rating.toFixed(1) : '4.5'}</span>
+                    <span>{product.rating != null ? product.rating.toFixed(1) : 'Rating not listed'}</span>
                   </div>
-                  <span className="text-slate-300">•</span>
-                  <span className="text-slate-400 text-[10px]">({(product.review_count || 1200).toLocaleString()})</span>
-                  <span className="text-slate-300">•</span>
-                  <span className="text-emerald-600 font-medium text-[10px]">In Stock</span>
-                </div>
+                  {product.review_count != null && <span className="text-slate-400 text-[10px]">({product.review_count.toLocaleString()} reviews)</span>}
+                  {product.availability && <span className="text-emerald-600 font-medium text-[10px]">{product.availability}</span>}
+                </div>}
 
                 {/* Price Line */}
                 <div className="flex items-baseline gap-2 mt-2">
                   <span className="text-base font-extrabold text-slate-900">
                     ₹{price.toLocaleString()}
                   </span>
-                  {origPrice > price && (
+                  {hasOriginalPrice && origPrice != null && (
                     <>
                       <span className="text-[11px] text-slate-400 line-through">
                         ₹{origPrice.toLocaleString()}
@@ -141,8 +144,13 @@ export function ChatInlineProducts({
                 </div>
 
                 <div className="text-[10px] text-slate-500 mt-0.5">
-                  Available on <span className="font-semibold text-slate-700">{sellerName}</span>
+                  Seller: <span className="font-semibold text-slate-700">{sellerName}</span>
                 </div>
+                {product.discovery_source && (
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    Source: {product.discovery_source}
+                  </div>
+                )}
               </div>
 
               {/* Action Buttons */}

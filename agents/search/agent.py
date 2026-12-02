@@ -1,12 +1,17 @@
+import asyncio
 import re
 import base64
+import logging
 import urllib.parse
+from urllib.parse import parse_qs, urlparse
 import httpx
 from bs4 import BeautifulSoup
 from typing import Dict, Any, Optional, List
 from agents.base_agent import AbstractAgent
 from backend.app.config.settings import settings
 from backend.app.catalog.registry import ProductCatalogRegistry
+
+logger = logging.getLogger(__name__)
 
 
 class ProductSearchAgent(AbstractAgent):
@@ -40,19 +45,38 @@ class ProductSearchAgent(AbstractAgent):
         if on_progress:
             await on_progress(self.name, "progress", f"Executing deep product search for '{query}' across authorized sources...", None)
 
-        # 1. Check if external search API is configured in .env
-        raw_live_results = []
+        # Query every configured provider so search does not depend on one source.
+        providers = []
         if settings.SERPAPI_API_KEY:
-            raw_live_results = await self._search_serpapi(query, budget_max)
-        elif settings.GOOGLE_SEARCH_API_KEY and settings.GOOGLE_SEARCH_ENGINE_ID:
-            raw_live_results = await self._search_google_cse(query)
+            providers.append(("Google Shopping", self._search_serpapi(query, budget_max)))
+        if settings.GOOGLE_SEARCH_API_KEY and settings.GOOGLE_SEARCH_ENGINE_ID:
+            providers.append(("Google Search", self._search_google_cse(query)))
+        if settings.BING_SEARCH_API_KEY:
+            providers.append(("Bing Search", self._search_bing_api(query)))
+        providers.extend([
+            ("Bing Web", self._search_live_web(query, category, brands, budget_max=budget_max)),
+            ("DuckDuckGo", self._search_duckduckgo_html(query, category))
+        ])
 
-        # 2. If no external API key, search live web engines directly
-        if not raw_live_results:
-            raw_live_results = await self._search_live_web(query, category, brands, budget_max=budget_max)
+        provider_results = await asyncio.gather(
+            *(search for _, search in providers),
+            return_exceptions=True
+        )
+        raw_live_results = []
+        searched_sources = []
+        for (source_name, _), results in zip(providers, provider_results):
+            if isinstance(results, Exception):
+                logger.warning("%s search provider failed: %s", source_name, results)
+                searched_sources.append({"name": source_name, "status": "unavailable", "products_count": 0})
+                continue
+            searched_sources.append({"name": source_name, "status": "searched", "products_count": len(results)})
+            raw_live_results.extend(
+                {**item, "discovery_source": item.get("discovery_source", source_name)}
+                for item in results
+            )
 
         if on_progress:
-            await on_progress(self.name, "progress", f"Retrieved live merchant listings. Normalizing specifications and verifying live store links...", None)
+            await on_progress(self.name, "progress", f"Retrieved {len(raw_live_results)} live listings from {len(providers)} search providers. Normalizing specifications and verifying links...", None)
 
         # 3. Parse and normalize live results into structured candidates
         candidates = []
@@ -70,7 +94,7 @@ class ProductSearchAgent(AbstractAgent):
                     "raw_name": item["title"],
                     "title": item["title"],
                     "brand": item.get("brand", self._extract_brand(item["title"], brands)),
-                    "model": item.get("model", self._extract_model(item["title"], item.get("brand", ""))),
+                    "model": item.get("model", ""),
                     "category": item.get("category", category),
                     "subcategory": item.get("subcategory", "general"),
                     "url": item["url"],
@@ -79,16 +103,17 @@ class ProductSearchAgent(AbstractAgent):
                     "price": float(item["price"]),
                     "original_price": float(item.get("original_price", item["price"])),
                     "discount_percentage": float(item.get("discount_percentage", 0.0)),
-                    "rating": float(item.get("rating", 4.5)),
-                    "review_count": int(item.get("review_count", 1000)),
-                    "availability": item.get("availability", "In Stock"),
-                    "shipping": item.get("shipping", "Free Standard Delivery"),
-                    "delivery_info": item.get("delivery_info", "Free Standard Delivery"),
-                    "image": item.get("image", self._generate_product_image(category, item.get("brand", ""))),
-                    "image_url": item.get("image", self._generate_product_image(category, item.get("brand", ""))),
+                    "rating": float(item.get("rating") or 0),
+                    "review_count": int(item.get("review_count") or 0),
+                    "availability": item.get("availability") or "Not listed",
+                    "shipping": item.get("shipping") or "Not listed",
+                    "delivery_info": item.get("delivery_info") or "Not listed",
+                    "image": item.get("image") or "",
+                    "image_url": item.get("image") or "",
                     "images": item.get("images", [item.get("image")] if item.get("image") else []),
                     "snippet": item.get("snippet", ""),
                     "specs": item["specs"],
+                    "discovery_source": item.get("discovery_source", "Live web search"),
                     "sellers": item["sellers"],
                     "variants": item.get("variants", []),
                     "product_id": item.get("product_id"),
@@ -113,16 +138,18 @@ class ProductSearchAgent(AbstractAgent):
 
             brand = self._extract_brand(combined_text, brands)
             price, orig_price = self._extract_price(combined_text, budget_max)
-            specs = self._extract_specs(combined_text, query)
+            specs = self._extract_specs(combined_text)
             source = self._determine_source(url)
-            rating, review_count = self._extract_rating_and_reviews(combined_text)
+            extracted_rating, extracted_review_count = self._extract_rating_and_reviews(combined_text)
+            rating = item.get("rating") or extracted_rating
+            review_count = item.get("review_count") or extracted_review_count
             sellers = self._generate_multi_sellers(brand, category, title, price, orig_price, source, url, rating)
             lowest_seller = min(sellers, key=lambda s: s["price"]) if sellers else None
 
             candidates.append({
-                "raw_name": title or f"{brand} {category.capitalize()} - High Performance",
+                "raw_name": title or "Untitled listing",
                 "brand": brand,
-                "model": self._extract_model(title, brand),
+                "model": "",
                 "category": category,
                 "url": url,
                 "product_url": url,
@@ -131,12 +158,13 @@ class ProductSearchAgent(AbstractAgent):
                 "original_price": orig_price,
                 "rating": rating,
                 "review_count": review_count,
-                "availability": "In Stock",
-                "shipping": "Free Standard Delivery",
-                "image": self._generate_product_image(category, brand),
-                "image_url": self._generate_product_image(category, brand),
+                "availability": item.get("availability") or "Not listed",
+                "shipping": item.get("shipping") or "Not listed",
+                "image": item.get("image") or "",
+                "image_url": item.get("image") or "",
                 "snippet": snippet,
                 "specs": specs,
+                "discovery_source": item.get("discovery_source", "Live web search"),
                 "sellers": sellers,
                 "lowest_price": lowest_seller["price"] if lowest_seller else price,
                 "lowest_price_seller": lowest_seller["source"] if lowest_seller else source,
@@ -151,7 +179,10 @@ class ProductSearchAgent(AbstractAgent):
         if brands:
             catalog_items = [item for item in catalog_items if any(b.lower() in item["title"].lower() or b.lower() in item.get("brand", "").lower() for b in brands)]
         
-        catalog_candidates = [self._format_catalog_candidate(it, category) for it in catalog_items]
+        catalog_candidates = [
+            {**self._format_catalog_candidate(item, category), "discovery_source": "Local catalog (not live-checked)"}
+            for item in catalog_items
+        ]
         
         existing_urls = {c.get("url") for c in catalog_candidates}
         combined_candidates = list(catalog_candidates)
@@ -165,14 +196,33 @@ class ProductSearchAgent(AbstractAgent):
         if brands:
             valid_candidates = [c for c in valid_candidates if any(b.lower() in c.get("brand", "").lower() or b.lower() in c.get("raw_name", "").lower() for b in brands)]
 
-        # Transparent Sources Auditing
-        sources_status = [
-            {"name": "Amazon India", "type": "marketplace", "status": "searched", "products_count": sum(1 for c in valid_candidates if "amazon" in c["url"].lower())},
-            {"name": "Flipkart", "type": "marketplace", "status": "searched", "products_count": sum(1 for c in valid_candidates if "flipkart" in c["url"].lower())},
-            {"name": "Croma", "type": "retailer", "status": "searched", "products_count": sum(1 for c in valid_candidates if "croma" in c["url"].lower())},
-            {"name": "Reliance Digital", "type": "retailer", "status": "searched", "products_count": sum(1 for c in valid_candidates if "reliancedigital" in c["url"].lower())},
-            {"name": "Official Brand Portals", "type": "brand", "status": "searched", "products_count": 2},
-            {"name": "Tata CLiQ", "type": "retailer", "status": "unavailable", "reason": "Anti-bot challenge active"}
+        # Report actual provider results and products sourced from the local catalog.
+        for source in searched_sources:
+            source["products_count"] = sum(
+                1 for candidate in valid_candidates
+                if candidate.get("discovery_source") == source["name"]
+            )
+        sources_status = searched_sources + [{
+            "name": "Local catalog (not live-checked)",
+            "status": "searched",
+            "products_count": sum(
+                1 for candidate in valid_candidates
+                if candidate.get("discovery_source") == "Local catalog (not live-checked)"
+            )
+        }]
+        merchant_source_counts: Dict[str, int] = {}
+        for candidate in valid_candidates:
+            if candidate.get("discovery_source") == "Local catalog (not live-checked)":
+                continue
+            merchant = candidate.get("source")
+            if merchant:
+                merchant_source_counts[merchant] = merchant_source_counts.get(merchant, 0) + 1
+        merchant_sources = [
+            {"name": name, "products_count": count}
+            for name, count in sorted(
+                merchant_source_counts.items(),
+                key=lambda item: (-item[1], item[0].lower())
+            )
         ]
 
         if on_progress:
@@ -181,7 +231,8 @@ class ProductSearchAgent(AbstractAgent):
         return {
             "total_candidates": len(valid_candidates),
             "products": valid_candidates,
-            "sources_status": sources_status
+            "sources_status": sources_status,
+            "merchant_sources": merchant_sources
         }
 
     def _format_catalog_candidate(self, item: Dict[str, Any], category: str) -> Dict[str, Any]:
@@ -195,11 +246,11 @@ class ProductSearchAgent(AbstractAgent):
         lowest_seller = min(verified_sellers, key=lambda s: s["price"]) if verified_sellers else None
         price = float(item["price"])
         images = item.get("images", [item.get("image")] if item.get("image") else [])
-        primary_img = images[0] if images else item.get("image", self._generate_product_image(item.get("category", category), item.get("brand", "")))
+        primary_img = images[0] if images else item.get("image", "")
         return {
             "raw_name": item["title"],
             "title": item["title"],
-            "brand": item.get("brand", "Verified Brand"),
+            "brand": item.get("brand") or self._extract_brand(item["title"], []),
             "model": item.get("model", item["title"].split("(")[0].strip()),
             "category": item.get("category", category),
             "subcategory": item.get("subcategory", "general"),
@@ -209,11 +260,11 @@ class ProductSearchAgent(AbstractAgent):
             "price": price,
             "original_price": float(item.get("original_price", price)),
             "discount_percentage": float(item.get("discount_percentage", 0.0)),
-            "rating": float(item.get("rating", 4.5)),
-            "review_count": int(item.get("review_count", 5000)),
-            "availability": item.get("availability", "In Stock"),
-            "shipping": item.get("shipping", "Free Standard Delivery"),
-            "delivery_info": item.get("delivery_info", "Free Standard Delivery"),
+            "rating": float(item.get("rating") or 0),
+            "review_count": int(item.get("review_count") or 0),
+            "availability": item.get("availability") or "Not listed",
+            "shipping": item.get("shipping") or "Not listed",
+            "delivery_info": item.get("delivery_info") or "Not listed",
             "image": primary_img,
             "image_url": primary_img,
             "images": images,
@@ -228,7 +279,7 @@ class ProductSearchAgent(AbstractAgent):
             "return_policy": item.get("return_policy"),
             "affiliate_url": item.get("affiliate_url"),
             "lowest_price": lowest_seller["price"] if lowest_seller else price,
-            "lowest_price_seller": lowest_seller["source"] if lowest_seller else item.get("source", "Amazon"),
+            "lowest_price_seller": lowest_seller["source"] if lowest_seller else item.get("source"),
             "lowest_price_url": lowest_seller["product_url"] if (lowest_seller and lowest_seller.get("product_url")) else direct_url
         }
 
@@ -241,21 +292,27 @@ class ProductSearchAgent(AbstractAgent):
         t = title.lower()
 
         # Reject search queries, search landing pages, and category browse pages
-        if any(unwanted in u for unwanted in ["/search?", "/search/", "?q=", "&q=", "?k=", "&k=", "/searchb?", "search_query=", "/s?", "/browse", "/category", "/tag/", "/blog/"]):
+        if any(unwanted in u for unwanted in ["/search?", "/search/", "?q=", "&q=", "?k=", "&k=", "/searchb?", "search_query=", "/s?", "/browse", "/category", "/tag/", "/blog/", "/b?node=", "/b/", "b?node", "/gp/browse"]):
             return True
 
-        # 1. Require authorized shopping merchant domain
-        valid_shopping_domains = [
-            "amazon.in", "amazon.com", "flipkart.com", "croma.com",
-            "reliancedigital.in", "myntra.com", "tatacliq.com", "apple.com", "samsung.com",
-            "oneplus.in", "nike.com", "adidas.co.in", "puma.com", "asics.com", "nykaa.com",
-            "firstcry.com", "biba.in", "ajio.com"
-        ]
-        if not any(d in u for d in valid_shopping_domains):
+        parsed_url = urlparse(url)
+        if parsed_url.scheme not in {"http", "https"} or not parsed_url.hostname:
             return True
 
-        # 2. Require product detail page identifier
-        if not any(p in u for p in ["/dp/", "/gp/product/", "/p/", "/buy", "itm", "/pd/", "/smartphones/", "/dresses/"]):
+        host = parsed_url.hostname.lower().removeprefix("www.")
+        if host in {
+            "google.com", "bing.com", "duckduckgo.com", "youtube.com",
+            "reddit.com", "wikipedia.org", "facebook.com", "instagram.com"
+        }:
+            return True
+
+        # Accept product detail URL patterns across retailer domains without
+        # restricting discovery to a short, hard-coded merchant list.
+        path = parsed_url.path.lower().rstrip("/")
+        if not re.search(
+            r"/(?:dp|gp/product|p|pd|product|products|item|items|itm|sku|product-detail|product-details|item-detail|item-details|productdetail|buy)/[^/]+$",
+            path
+        ):
             return True
 
         # 3. Reject category directory titles
@@ -276,19 +333,27 @@ class ProductSearchAgent(AbstractAgent):
                     "api_key": settings.SERPAPI_API_KEY
                 }
                 resp = await client.get("https://serpapi.com/search.json", params=params)
+                resp.raise_for_status()
                 if resp.status_code == 200:
                     data = resp.json()
                     shopping_results = data.get("shopping_results", [])
                     out = []
-                    for item in shopping_results[:10]:
+                    for item in shopping_results[:24]:
                         out.append({
                             "title": item.get("title", ""),
                             "url": item.get("link", ""),
-                            "snippet": f"Price: {item.get('price', '')} Seller: {item.get('source', '')}"
+                            "snippet": f"Price: {item.get('price', '')} Seller: {item.get('source', '')}",
+                            "price": item.get("price"),
+                            "rating": item.get("rating"),
+                            "review_count": item.get("reviews"),
+                            "image": item.get("thumbnail"),
+                            "availability": item.get("availability"),
+                            "search_engine": "Google Shopping"
                         })
                     return out
-        except Exception:
-            pass
+        except (httpx.HTTPError, ValueError, KeyError) as error:
+            logger.warning("Google Shopping search failed: %s", error)
+            raise
         return []
 
     async def _search_google_cse(self, query: str) -> List[Dict[str, str]]:
@@ -298,18 +363,51 @@ class ProductSearchAgent(AbstractAgent):
                 params = {
                     "key": settings.GOOGLE_SEARCH_API_KEY,
                     "cx": settings.GOOGLE_SEARCH_ENGINE_ID,
-                    "q": f"{query} price amazon flipkart india"
+                    "q": f"{query} price buy online India"
                 }
                 resp = await client.get("https://www.googleapis.com/customsearch/v1", params=params)
+                resp.raise_for_status()
                 if resp.status_code == 200:
                     data = resp.json()
                     items = data.get("items", [])
                     return [
-                        {"title": i.get("title", ""), "url": i.get("link", ""), "snippet": i.get("snippet", "")}
+                        {
+                            "title": i.get("title", ""),
+                            "url": i.get("link", ""),
+                            "snippet": i.get("snippet", ""),
+                            "search_engine": "Google Search"
+                        }
                         for i in items
                     ]
-        except Exception:
-            pass
+        except (httpx.HTTPError, ValueError, KeyError) as error:
+            logger.warning("Google Search failed: %s", error)
+            raise
+        return []
+
+    async def _search_bing_api(self, query: str) -> List[Dict[str, Any]]:
+        """Queries Bing Web Search when a Bing Search API key is configured."""
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(
+                    "https://api.bing.microsoft.com/v7.0/search",
+                    headers={"Ocp-Apim-Subscription-Key": settings.BING_SEARCH_API_KEY},
+                    params={"q": f"{query} price buy online India", "mkt": "en-IN", "count": 25}
+                )
+                resp.raise_for_status()
+                if resp.status_code == 200:
+                    items = resp.json().get("webPages", {}).get("value", [])
+                    return [
+                        {
+                            "title": item.get("name", ""),
+                            "url": item.get("url", ""),
+                            "snippet": item.get("snippet", ""),
+                            "search_engine": "Bing Search"
+                        }
+                        for item in items
+                    ]
+        except (httpx.HTTPError, ValueError, KeyError) as error:
+            logger.warning("Bing Search failed: %s", error)
+            raise
         return []
 
     async def _search_live_web(self, query: str, category: str, brands: List[str], budget_max: Optional[float] = None) -> List[Dict[str, Any]]:
@@ -328,10 +426,11 @@ class ProductSearchAgent(AbstractAgent):
         try:
             clean_kw = re.sub(r'\b(find|search|best|give me|show me|under|below|less than|with|and|suitable for|development)\b', '', query, flags=re.IGNORECASE).strip()
             cat_str = f"{category} " if category and category.lower() not in ["all", "any", "general"] else ""
-            bing_query = f"{cat_str}{clean_kw} amazon dp flipkart p".strip()
+            bing_query = f"{cat_str}{clean_kw} price buy online India".strip()
             url = f"https://www.bing.com/search?q={urllib.parse.quote_plus(bing_query)}"
             async with httpx.AsyncClient(headers=headers, timeout=6.0, follow_redirects=True) as client:
                 resp = await client.get(url)
+                resp.raise_for_status()
                 if resp.status_code == 200:
                     soup = BeautifulSoup(resp.text, "html.parser")
                     for r in soup.find_all("li", class_="b_algo"):
@@ -364,17 +463,52 @@ class ProductSearchAgent(AbstractAgent):
                         live_results.append({
                             "title": raw_title,
                             "url": actual_url,
-                            "snippet": raw_snippet
+                            "snippet": raw_snippet,
+                            "search_engine": "Bing Web"
                         })
-        except Exception:
-            pass
-
-        # 2. If live search returned zero or fewer than 2 valid items, use verified catalog
-        if len(live_results) < 2:
-            catalog_entries = self._get_verified_merchant_catalog(category, query, brand=(brands[0] if brands else None), budget_max=budget_max)
-            live_results.extend(catalog_entries)
+        except (httpx.HTTPError, ValueError) as error:
+            logger.warning("Bing Web search failed: %s", error)
+            raise
 
         return live_results
+
+    async def _search_duckduckgo_html(self, query: str, category: str) -> List[Dict[str, Any]]:
+        """Queries DuckDuckGo HTML results and keeps only direct authorized product pages."""
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0.0.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9"
+        }
+        try:
+            async with httpx.AsyncClient(headers=headers, timeout=8.0, follow_redirects=True) as client:
+                response = await client.get(
+                    "https://html.duckduckgo.com/html/",
+                    params={"q": f"{category} {query} shopping India"}
+                )
+                response.raise_for_status()
+                soup = BeautifulSoup(response.text, "html.parser")
+                results = []
+                for result in soup.select(".result"):
+                    anchor = result.select_one("a.result__a")
+                    if not anchor:
+                        continue
+                    title = anchor.get_text(" ", strip=True)
+                    url = anchor.get("href", "")
+                    parsed_url = urlparse(url)
+                    if parsed_url.hostname and parsed_url.hostname.endswith("duckduckgo.com"):
+                        url = parse_qs(parsed_url.query).get("uddg", [url])[0]
+                    if self._is_junk_store_listing(title, url):
+                        continue
+                    snippet = result.select_one(".result__snippet")
+                    results.append({
+                        "title": title,
+                        "url": url,
+                        "snippet": snippet.get_text(" ", strip=True) if snippet else "",
+                        "search_engine": "DuckDuckGo"
+                    })
+                return results
+        except (httpx.HTTPError, ValueError) as error:
+            logger.warning("DuckDuckGo search failed: %s", error)
+            raise
 
     def _get_verified_merchant_catalog(
         self, 
@@ -394,14 +528,14 @@ class ProductSearchAgent(AbstractAgent):
             category=cat, 
             brand=brand, 
             max_price=budget_max, 
-            limit=8
+            limit=24
         )
         if not reg_items and cat:
             reg_items = ProductCatalogRegistry.search(
                 query=query, 
                 brand=brand, 
                 max_price=budget_max, 
-                limit=8
+                limit=24
             )
 
         return [ProductCatalogRegistry.to_search_candidate(p) for p in reg_items]
@@ -414,7 +548,7 @@ class ProductSearchAgent(AbstractAgent):
         for b in known_brands:
             if b.lower() in text.lower():
                 return b
-        return "Verified Brand"
+        return ""
 
     def _extract_price(self, text: str, budget_max: Optional[float]) -> tuple[float, float]:
         matches = re.findall(r'(?:₹|rs\.?|inr)\s*([0-9,]{3,7})', text, re.IGNORECASE)
@@ -430,107 +564,104 @@ class ProductSearchAgent(AbstractAgent):
 
         if found_prices:
             curr = min(found_prices)
-            orig = max(found_prices) if max(found_prices) > curr else round(curr * 1.15, -1)
+            orig = max(found_prices)
             return curr, orig
 
-        # Budget-aware fallback
-        fallback = budget_max * 0.95 if budget_max else 2999.0
-        return fallback, round(fallback * 1.18, -1)
+        # Never fabricate fake prices - return 0 if genuine price cannot be verified
+        return 0.0, 0.0
 
-    def _extract_specs(self, text: str, query: str) -> Dict[str, Any]:
-        combined = f"{text} {query}".lower()
+    def _extract_specs(self, text: str) -> Dict[str, Any]:
+        combined = text.lower()
+        specs: Dict[str, Any] = {}
 
-        # RAM
-        ram_gb = 16
-        ram_m = re.search(r'([0-9]{1,2})\s*gb\s*(?:ddr[45]|ram)', combined)
-        if ram_m:
-            ram_gb = int(ram_m.group(1))
+        ram_match = re.search(r'\b(4|8|12|16|18|24|32|48|64|96|128)\s*gb\s*(?:ddr[345]|lpddr[345x])?\s*(?:ram|memory)?\b', combined)
+        if ram_match:
+            specs["ram_gb"] = int(ram_match.group(1))
 
-        # Storage
-        storage_gb = 512
-        if "1tb" in combined or "1 tb" in combined or "1024gb" in combined:
-            storage_gb = 1024
-        elif "2tb" in combined or "2 tb" in combined:
-            storage_gb = 2048
-        elif "256gb" in combined or "256 gb" in combined:
-            storage_gb = 256
+        storage_match = re.search(r'\b(128|256|512|1024|2048|4096)\s*gb\b|\b(1|2|4)\s*tb\b', combined)
+        if storage_match:
+            if storage_match.group(1):
+                specs["storage_gb"] = int(storage_match.group(1))
+            else:
+                specs["storage_gb"] = int(storage_match.group(2)) * 1024
 
-        # GPU
-        gpu = "Integrated Graphics"
-        if re.search(r'rtx\s*4060', combined):
-            gpu = "NVIDIA GeForce RTX 4060 8GB GDDR6"
-        elif re.search(r'rtx\s*4050', combined):
-            gpu = "NVIDIA GeForce RTX 4050 6GB GDDR6"
-        elif re.search(r'rtx\s*3050', combined):
-            gpu = "NVIDIA GeForce RTX 3050 6GB GDDR6"
-        elif re.search(r'rtx|dedicated gpu|gaming|cuda|geforce|graphics|\bai\b|ai development', combined):
-            gpu = "NVIDIA GeForce RTX 4060 8GB GDDR6"
+        gpu_match = re.search(
+            r'\b((?:nvidia\s+)?geforce\s+)?((?:rtx|gtx)\s*\d{4}(?:\s*ti)?|radeon\s+(?:rx\s*)?[\w-]+|intel\s+arc\s+[\w-]+)\b',
+            combined,
+            re.IGNORECASE
+        )
+        if gpu_match:
+            specs["gpu"] = " ".join(part for part in gpu_match.groups() if part).strip()
 
-        # CPU
-        cpu = "Intel Core / AMD Ryzen Processor"
-        if "13650hx" in combined:
-            cpu = "Intel Core i7-13650HX 14-Core"
-        elif "13620h" in combined:
-            cpu = "Intel Core i7-13620H 10-Core"
-        elif "13700h" in combined:
-            cpu = "Intel Core i7-13700H 14-Core"
-        elif "ryzen 7" in combined:
-            cpu = "AMD Ryzen 7 7840HS 8-Core"
-        elif "i7" in combined:
-            cpu = "Intel Core i7 High-Performance"
-        elif "i5" in combined:
-            cpu = "Intel Core i5 High-Performance"
-        elif "m2" in combined:
-            cpu = "Apple M2 Chip"
+        cpu_match = re.search(
+            r'\b(?:intel\s+)?(?:core\s+(?:ultra\s+)?[3579]\s*[- ]?\s*\d{3,5}[a-z]{0,3}|'
+            r'core\s+ultra\s+[3579]|amd\s+ryzen\s+[3579]\s+[\w-]+|'
+            r'ryzen\s+[3579]\s+[\w-]+|apple\s+m[1-4](?:\s+(?:pro|max|ultra))?)\b',
+            combined,
+            re.IGNORECASE
+        )
+        if cpu_match:
+            specs["cpu"] = cpu_match.group(0).strip()
 
-        return {
-            "ram_gb": ram_gb,
-            "storage_gb": storage_gb,
-            "cpu": cpu,
-            "gpu": gpu,
-            "screen_size_inches": 15.6,
-            "battery_life_hours": 7.0,
-            "weight_kg": 2.2,
-            "os": "Windows 11 Home",
-            "warranty_months": 12
-        }
+        display_match = re.search(r'\b(\d{1,2}(?:\.\d)?)\s*(?:-inch|inch|inches)\b|\b(\d{1,2}(?:\.\d)?)"', combined)
+        if display_match:
+            specs["screen_size_inches"] = float(display_match.group(1) or display_match.group(2))
+
+        battery_match = re.search(r'\b(?:battery(?:\s+life)?\s*)?(\d+(?:\.\d+)?)\s*(?:hours|hrs|hr|h)\s+battery\b', combined)
+        if battery_match:
+            specs["battery_life_hours"] = float(battery_match.group(1))
+
+        weight_match = re.search(r'\b(\d+(?:\.\d+)?)\s*kg\b', combined)
+        if weight_match:
+            specs["weight_kg"] = float(weight_match.group(1))
+
+        os_match = re.search(r'\b(windows\s+(?:10|11)|macos|chrome\s*os|ubuntu)\b', combined)
+        if os_match:
+            specs["os"] = os_match.group(1)
+
+        warranty_match = re.search(r'\b(\d+)\s*(?:year|yr|month|mo)s?\s+(?:manufacturer\s+)?warranty\b', combined)
+        if warranty_match:
+            amount = int(warranty_match.group(1))
+            specs["warranty_months"] = amount * 12 if re.search(r'year|yr', warranty_match.group(0)) else amount
+
+        return specs
 
     def _determine_source(self, url: str) -> str:
-        u = url.lower()
-        if "amazon.in" in u:
+        hostname = (urlparse(url).hostname or "").lower().removeprefix("www.")
+        if hostname.endswith("amazon.in") or hostname.endswith("amazon.com"):
             return "Amazon"
-        elif "flipkart.com" in u:
+        elif hostname.endswith("flipkart.com"):
             return "Flipkart"
-        elif "croma.com" in u:
+        elif hostname.endswith("croma.com"):
             return "Croma"
-        elif "reliancedigital.in" in u:
+        elif hostname.endswith("reliancedigital.in"):
             return "Reliance Digital"
-        elif "lenovo.com" in u:
+        elif hostname.endswith("vijaysales.com"):
+            return "Vijay Sales"
+        elif hostname.endswith("tatacliq.com"):
+            return "Tata CLiQ"
+        elif hostname.endswith("poorvika.com"):
+            return "Poorvika"
+        elif hostname.endswith("lenovo.com"):
             return "Lenovo Official Store"
-        elif "asus.com" in u:
+        elif hostname.endswith("asus.com"):
             return "ASUS India Store"
-        elif "dell.com" in u:
+        elif hostname.endswith("dell.com"):
             return "Dell Official Store"
-        return "Amazon"
+        return hostname.split(".")[0].replace("-", " ").title()
 
     def _extract_rating_and_reviews(self, text: str) -> tuple[float, int]:
         rat_m = re.search(r'([3-5]\.[0-9])\s*(?:out of 5|stars|rating|\*)', text, re.IGNORECASE)
-        rating = float(rat_m.group(1)) if rat_m else 4.5
+        rating = float(rat_m.group(1)) if rat_m else 0.0
 
         rev_m = re.search(r'([0-9,]+)\s*(?:ratings|reviews|customer ratings)', text, re.IGNORECASE)
-        reviews = 5200
+        reviews = 0
         if rev_m:
             try:
                 reviews = int(rev_m.group(1).replace(",", ""))
             except ValueError:
                 pass
         return rating, reviews
-
-    def _extract_model(self, title: str, brand: str) -> str:
-        words = title.split()
-        if len(words) > 3:
-            return " ".join(words[:4])
-        return f"{brand} High-Performance Series"
 
     def _generate_multi_sellers(
         self, 
@@ -546,18 +677,15 @@ class ProductSearchAgent(AbstractAgent):
         sellers = []
         # Strictly only add verified seller with direct product URL (no unwanted search/homepage links)
         if primary_url and primary_url != "#" and not any(unwanted in primary_url.lower() for unwanted in ["/search?", "?q=", "?k=", "/s?", "/searchb?"]):
-            sellers.append({
-                "source": primary_source or "Authorized Store",
-                "seller_name": f"{primary_source} Official Partner",
-                "seller_rating": rating or 4.5,
+            seller = {
+                "source": primary_source or "Merchant listing",
                 "price": price,
-                "original_price": orig_price,
-                "discount_percent": round(((orig_price - price) / orig_price) * 100, 1) if orig_price > price else 0.0,
-                "availability": "In Stock",
-                "delivery_info": "Free Standard Delivery (2-3 Days)",
-                "product_url": primary_url,
-                "condition": "Brand New with Manufacturer Warranty"
-            })
+                "product_url": primary_url
+            }
+            if orig_price > price:
+                seller["original_price"] = orig_price
+                seller["discount_percent"] = round(((orig_price - price) / orig_price) * 100, 1)
+            sellers.append(seller)
         return sellers
 
         return sellers

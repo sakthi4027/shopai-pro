@@ -43,22 +43,22 @@ class ConversationAgent(AbstractAgent):
         budget_max = plan.get("budget_max")
         verified_products = context.get("verified_products", context.get("ranked_products", []))
         sources_status = context.get("sources_status", [])
-        comparison_matrix = context.get("comparison_matrix", {})
+        merchant_sources = context.get("merchant_sources", [])
+        comparison_highlights = context.get("comparison_highlights", {})
         
         # 1. Source Transparency Statement
         searched_sources = [s["name"] for s in sources_status if s.get("status") == "searched"]
         unavailable_sources = [s["name"] for s in sources_status if s.get("status") != "searched"]
         
-        if not searched_sources:
-            searched_sources = ["Amazon India", "Flipkart", "Croma", "Lenovo Official Store"]
-            
-        transparency_text = f"Deep search completed across **{len(searched_sources)} available sources** ({', '.join(searched_sources)})."
+        retailer_names = [source["name"] for source in merchant_sources if source.get("name")]
+        transparency_text = (
+            f"Search providers: {', '.join(searched_sources) or 'none returned results'}. "
+            f"Retailer websites with matching listings: {', '.join(retailer_names) or 'none'}."
+        )
         if unavailable_sources:
-            transparency_text += f" *Note: {', '.join(unavailable_sources)} temporarily unavailable due to anti-bot challenges.*"
+            transparency_text += f" Unavailable providers: {', '.join(unavailable_sources)}."
 
-        # 2. Check for LLM Personal Assistant commentary (Groq / Gemini / OpenAI)
-        llm_advisor_comment = await self._synthesize_with_llm(query, verified_products[:3])
-
+        # 2. Build the response from structured evidence only; generated prose can invent unsupported facts.
         # 3. Response Synthesis (Strictly Key Points - No Paragraphs)
         count_found = len(verified_products)
         if count_found == 0:
@@ -68,10 +68,11 @@ class ConversationAgent(AbstractAgent):
                 "• **Category Check**: Explore related categories for alternative options."
             ]
             return {
-                "response_markdown": "\n".join(lines),
+                "conversational_content": "\n".join(lines),
                 "products_payload": [],
                 "total_products_found": 0,
                 "comparison_payload": {},
+                "transparency_statement": transparency_text,
                 "follow_up_suggestions": [
                     "Search across all brands",
                     "Increase budget ceiling",
@@ -79,49 +80,71 @@ class ConversationAgent(AbstractAgent):
                 ]
             }
 
-        budget_text = f"under ₹{budget_max:,.0f}" if budget_max else "across all budget ranges"
         top_p = verified_products[0]
-        top_specs = top_p.get("specifications", {})
+        top_specs = top_p.get("specifications") or top_p.get("specs") or {}
         
         lines = []
-        if llm_advisor_comment:
-            # Clean up LLM commentary into strict key points
-            cleaned_comment = llm_advisor_comment.replace("🤖 **ShopAI Assistant:**", "").strip()
-            # If already has bullets
-            raw_bullets = [b.strip() for b in cleaned_comment.split("\n") if b.strip()]
-            if any(b.startswith("•") or b.startswith("-") for b in raw_bullets):
-                for b in raw_bullets:
-                    lines.append(f"• {b.lstrip('•-* ')}")
-            else:
-                # Split sentences into bullet points
-                sentences = [s.strip() for s in cleaned_comment.split(". ") if s.strip()]
-                for s in sentences:
-                    clean = s.rstrip(".")
-                    if clean:
-                        lines.append(f"• {clean.lstrip('•-* ')}")
+        if (
+            float(top_p.get("score_match") or 0) < 30
+            or not top_p.get("requirements_satisfied", True)
+        ):
+            lines.append(
+                f"• **No fully confirmed match**: **{top_p.get('name', 'Top-ranked result')}** is the closest returned result, but one or more requested requirements are missing or unmet."
+            )
+            lines.append(
+                "• Review the requirement notes on the result card or try a broader query; missing specifications were not assumed."
+            )
         else:
-            # Structured Key Points fallback (Strictly key bullet points - no paragraphs)
-            lines.append(f"• **Top Pick**: **{top_p.get('name')}** (₹{top_p.get('price', 0):,.0f}) — Top ranked choice with verified specifications and maximum value.")
-            
+            top_price = top_p.get("price")
+            price_text = f" at ₹{top_price:,.0f}" if isinstance(top_price, (int, float)) and top_price > 0 else ""
+            lines.append(f"• **Top match**: **{top_p.get('name', 'Top-ranked result')}**{price_text}.")
+
+            explanation = top_p.get("recommendation_explanation")
+            if explanation:
+                lines.append(f"• **Why it matches**: {explanation}")
+
             spec_highlights = []
-            if top_specs.get("cpu") or top_specs.get("processor"):
-                spec_highlights.append(top_specs.get("cpu") or top_specs.get("processor"))
-            if top_specs.get("ram_gb"):
-                spec_highlights.append(f"{top_specs['ram_gb']}GB RAM")
-            if top_specs.get("gpu") and "integrated" not in str(top_specs["gpu"]).lower():
-                spec_highlights.append(top_specs["gpu"])
-            if top_specs.get("storage_gb"):
-                spec_highlights.append(f"{top_specs['storage_gb']}GB SSD")
-            if top_specs.get("battery_mah"):
-                spec_highlights.append(f"{top_specs['battery_mah']}mAh")
-            if top_specs.get("cushioning"):
-                spec_highlights.append(str(top_specs["cushioning"]))
-
+            for key, label in [
+                ("cpu", "CPU"),
+                ("processor", "Processor"),
+                ("ram_gb", "GB RAM"),
+                ("storage_gb", "GB storage"),
+                ("gpu", "GPU"),
+                ("screen_size_inches", "inch display"),
+                ("battery_life_hours", "hour battery"),
+            ]:
+                value = top_specs.get(key)
+                if value not in (None, "", 0):
+                    spec_highlights.append(f"{value} {label}" if key not in {"cpu", "processor", "gpu"} else str(value))
             if spec_highlights:
-                lines.append(f"• **Hardware & Specs**: {' • '.join(spec_highlights[:4])}")
+                lines.append(f"• **Listed specifications**: {'; '.join(list(dict.fromkeys(spec_highlights))[:5])}.")
 
-            lines.append(f"• **Budget & Availability**: In stock {budget_text} across {len(searched_sources)} verified merchant platforms.")
-            lines.append(f"• **Buyer Satisfaction**: Verified rating of ⭐ {top_p.get('rating', 4.5)}/5 based on {top_p.get('review_count', 1200):,} authentic reviews.")
+            products_by_name = {product.get("name"): product for product in verified_products}
+            for label, key in [
+                ("Best value", "best_value"),
+                ("Best performance", "best_performance"),
+                ("Lowest listed price", "cheapest_suitable"),
+            ]:
+                winner_name = comparison_highlights.get(key)
+                winner = products_by_name.get(winner_name)
+                if winner and winner_name != top_p.get("name"):
+                    winner_price = winner.get("price")
+                    winner_price_text = (
+                        f" at ₹{winner_price:,.0f}"
+                        if isinstance(winner_price, (int, float)) and winner_price > 0
+                        else ""
+                    )
+                    lines.append(f"• **{label}**: **{winner_name}**{winner_price_text}.")
+                    if len(lines) >= 5:
+                        break
+
+            rating = top_p.get("rating")
+            review_count = top_p.get("review_count")
+            if isinstance(rating, (int, float)) and rating > 0:
+                rating_text = f"⭐ {rating:g}/5"
+                if isinstance(review_count, int) and review_count > 0:
+                    rating_text += f" from {review_count:,} reviews"
+                lines.append(f"• **Listing rating**: {rating_text}.")
 
         # Follow-up Suggestions
         follow_ups = []
@@ -160,17 +183,37 @@ class ConversationAgent(AbstractAgent):
             "transparency_statement": transparency_text
         }
 
-    async def _synthesize_with_llm(self, query: str, top_candidates: List[Dict[str, Any]]) -> Optional[str]:
+    async def _synthesize_with_llm(
+        self,
+        query: str,
+        top_candidates: List[Dict[str, Any]],
+        comparison_highlights: Dict[str, Any],
+        retailer_names: List[str],
+    ) -> Optional[str]:
         """Synthesizes grounded conversational assistant commentary via Groq, Gemini, or OpenAI"""
         if not top_candidates:
             return None
 
+        products_summary = "\n".join([
+            f"- {p.get('name')} | price={p.get('price')} | rating={p.get('rating')} "
+            f"| reviews={p.get('review_count')} | specs={p.get('specifications') or p.get('specs', {})} "
+            f"| store={p.get('seller') or p.get('source')} "
+            f"| match explanation={p.get('recommendation_explanation')}"
+            for p in top_candidates
+        ])
+        evidence = (
+            f"User query: {query}\n"
+            f"Top matching listings:\n{products_summary}\n"
+            f"Comparison winners: {comparison_highlights}\n"
+            f"Retailer websites represented: {', '.join(retailer_names) or 'none'}"
+        )
+
         # 1. Try Groq (ultra-fast LLM inference)
         if settings.GROQ_API_KEY:
-            models_to_try = [m for m in [settings.GROQ_MODEL, "qwen/qwen3.8-27b", "allam-2-7b", "llama-3.3-70b-versatile"] if m]
-            try:
-                async with httpx.AsyncClient(timeout=8.0) as client:
-                    for model_name in dict.fromkeys(models_to_try):
+            models_to_try = [m for m in [settings.GROQ_MODEL, "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"] if m]
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                for model_name in dict.fromkeys(models_to_try):
+                    try:
                         resp = await client.post(
                             "https://api.groq.com/openai/v1/chat/completions",
                             headers={
@@ -182,15 +225,21 @@ class ConversationAgent(AbstractAgent):
                                 "messages": [
                                     {
                                         "role": "system",
-                                        "content": "You are ShopAI Pro, an expert shopping advisor. Always respond strictly with 3 to 4 concise KEY POINTS starting with '• '. Do not write any paragraphs. Highlight: • Top Pick & price • Key spec advantage • Value/budget match • User rating verdict."
+                                        "content": (
+                                            "You are a grounded shopping research assistant. Provide 4 to 6 useful bullet points "
+                                            "starting with '• '. Explain the strongest match, relevant listed specifications, "
+                                            "comparison winners, and retailer coverage when evidence is available. You may note "
+                                            "missing information. Never invent prices, ratings, stock, specifications, or claims "
+                                            "of verification. Use only the supplied evidence."
+                                        )
                                     },
                                     {
                                         "role": "user",
-                                        "content": f"Query: '{query}'. Top products: {[p.get('name') for p in top_candidates]}"
+                                        "content": evidence
                                     }
                                 ],
-                                "temperature": 0.3,
-                                "max_tokens": 150
+                                "temperature": 0.2,
+                                "max_tokens": 450
                             }
                         )
                         if resp.status_code == 200:
@@ -198,8 +247,10 @@ class ConversationAgent(AbstractAgent):
                             content = data["choices"][0]["message"].get("content", "").strip()
                             if content:
                                 return content
-            except Exception:
-                pass
+                        else:
+                            logger.warning("Groq shopping summary returned HTTP %s", resp.status_code)
+                    except (httpx.HTTPError, ValueError, KeyError, IndexError) as error:
+                        logger.warning("Groq shopping summary failed for model %s: %s", model_name, error)
 
         # 2. Try Gemini
         if settings.GEMINI_API_KEY:
@@ -211,9 +262,15 @@ class ConversationAgent(AbstractAgent):
                         json={
                             "contents": [{
                                 "parts": [{
-                                    "text": f"You are ShopAI Pro. Provide 3-4 concise KEY POINTS (bullet points starting with '• ', zero paragraphs) explaining why '{top_candidates[0].get('name')}' is the best choice for query '{query}'."
+                                    "text": (
+                                        "You are a grounded shopping research assistant. Provide 4 to 6 concise bullet points. "
+                                        "Explain the best match, listed specifications, comparison winners, and represented "
+                                        "retailer websites when evidence exists. Use only these facts; never invent missing "
+                                        f"prices, ratings, availability, or specifications.\n\n{evidence}"
+                                    )
                                 }]
-                            }]
+                            }],
+                            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 450}
                         }
                     )
                     if resp.status_code == 200:
@@ -221,7 +278,8 @@ class ConversationAgent(AbstractAgent):
                         candidates = data.get("candidates", [])
                         if candidates:
                             return candidates[0]["content"]["parts"][0]["text"].strip()
-            except Exception:
-                pass
+                    logger.warning("Gemini shopping summary returned HTTP %s", resp.status_code)
+            except (httpx.HTTPError, ValueError, KeyError, IndexError) as error:
+                logger.warning("Gemini shopping summary failed: %s", error)
 
         return None

@@ -17,12 +17,12 @@ export function ChatComparisonMatrix({ products, matrix }: ChatComparisonMatrixP
   // If matrix rows not provided by backend, build dynamic rows from products specs
   const rows = matrix && matrix.length > 0 ? matrix : [
     { feature: 'Price', values: Object.fromEntries(compareItems.map(p => [p.name, `₹${(p.lowest_price || p.price).toLocaleString()}`])) },
-    { feature: 'RAM', values: Object.fromEntries(compareItems.map(p => [p.name, p.specifications?.ram_gb ? `${p.specifications.ram_gb}GB` : 'Standard'])) },
-    { feature: 'Storage', values: Object.fromEntries(compareItems.map(p => [p.name, p.specifications?.storage_gb ? `${p.specifications.storage_gb >= 1000 ? `${(p.specifications.storage_gb/1024).toFixed(0)}TB` : `${p.specifications.storage_gb}GB`} SSD` : 'SSD'])) },
-    { feature: 'GPU', values: Object.fromEntries(compareItems.map(p => [p.name, p.specifications?.gpu || 'Integrated'])) },
-    { feature: 'Rating', values: Object.fromEntries(compareItems.map(p => [p.name, `${p.rating?.toFixed(1) || '4.4'} ★ (${p.review_count || 400})`])) },
-    { feature: 'Best Seller', values: Object.fromEntries(compareItems.map(p => [p.name, p.lowest_price_seller || p.seller || 'Official'])) },
-    { feature: 'AI Match', values: Object.fromEntries(compareItems.map(p => [p.name, `${Math.round(p.score_overall || 90)}%`])) },
+    { feature: 'RAM', values: Object.fromEntries(compareItems.map(p => [p.name, p.specifications?.ram_gb ? `${p.specifications.ram_gb}GB` : 'Not listed'])) },
+    { feature: 'Storage', values: Object.fromEntries(compareItems.map(p => [p.name, p.specifications?.storage_gb ? `${p.specifications.storage_gb >= 1000 ? `${(p.specifications.storage_gb/1024).toFixed(0)}TB` : `${p.specifications.storage_gb}GB`} SSD` : 'Not listed'])) },
+    { feature: 'GPU', values: Object.fromEntries(compareItems.map(p => [p.name, p.specifications?.gpu || 'Not listed'])) },
+    { feature: 'Rating', values: Object.fromEntries(compareItems.map(p => [p.name, p.rating != null ? `${p.rating.toFixed(1)} ★${p.review_count != null ? ` (${p.review_count})` : ''}` : 'Not listed'])) },
+    { feature: 'Seller', values: Object.fromEntries(compareItems.map(p => [p.name, p.lowest_price_seller || p.seller || 'Not listed'])) },
+    { feature: 'Match score', values: Object.fromEntries(compareItems.map(p => [p.name, p.score_overall != null ? `${Math.round(p.score_overall)}%` : 'Not assessed'])) },
   ];
 
   return (

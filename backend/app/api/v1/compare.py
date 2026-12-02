@@ -33,7 +33,7 @@ async def compare_products(req: ProductCompareRequest, db: AsyncSession = Depend
         price_res = await db.execute(price_stmt)
         best_price_row = price_res.scalars().first()
 
-        best_price = best_price_row.current_price if best_price_row else 0.0
+        best_price = best_price_row.current_price if best_price_row else None
 
         p_resp = ProductResponse(
             id=p.id,
@@ -52,7 +52,7 @@ async def compare_products(req: ProductCompareRequest, db: AsyncSession = Depend
             is_verified=p.is_verified,
             best_price=best_price,
             currency="INR",
-            availability=best_price_row.availability if best_price_row else "In Stock",
+            availability=best_price_row.availability if best_price_row else "Not listed",
             specs=ProductSpecSchema(
                 ram_gb=spec.ram_gb,
                 storage_gb=spec.storage_gb,
@@ -73,38 +73,38 @@ async def compare_products(req: ProductCompareRequest, db: AsyncSession = Depend
             "name": p.name,
             "price": best_price,
             "rating": p.rating,
-            "ram": spec.ram_gb if spec else 0,
-            "storage": spec.storage_gb if spec else 0,
-            "cpu": spec.cpu if spec else "N/A",
-            "gpu": spec.gpu if spec else "N/A",
-            "battery": spec.battery_life_hours if spec else 0,
-            "warranty": f"{spec.warranty_months} Months" if spec and spec.warranty_months else "12 Months"
+            "ram": spec.ram_gb if spec else None,
+            "storage": spec.storage_gb if spec else None,
+            "cpu": spec.cpu if spec else None,
+            "gpu": spec.gpu if spec else None,
+            "battery": spec.battery_life_hours if spec else None,
+            "warranty": f"{spec.warranty_months} Months" if spec and spec.warranty_months else None
         })
 
     # Construct feature matrix
     matrix_rows = [
-        {"feature": "Price", "values": {p["id"]: f"₹{p['price']:,.0f}" for p in prod_dict_list}},
-        {"feature": "RAM", "values": {p["id"]: f"{p['ram']}GB DDR5" for p in prod_dict_list}},
-        {"feature": "Storage", "values": {p["id"]: f"{p['storage']}GB SSD" for p in prod_dict_list}},
+        {"feature": "Price", "values": {p["id"]: f"₹{p['price']:,.0f}" if p["price"] is not None else "Not listed" for p in prod_dict_list}},
+        {"feature": "RAM", "values": {p["id"]: f"{p['ram']}GB" if p["ram"] is not None else "Not listed" for p in prod_dict_list}},
+        {"feature": "Storage", "values": {p["id"]: f"{p['storage']}GB" if p["storage"] is not None else "Not listed" for p in prod_dict_list}},
         {"feature": "Processor", "values": {p["id"]: p["cpu"] for p in prod_dict_list}},
         {"feature": "Graphics", "values": {p["id"]: p["gpu"] for p in prod_dict_list}},
-        {"feature": "Battery Life", "values": {p["id"]: f"~{p['battery']} Hours" for p in prod_dict_list}},
-        {"feature": "Rating", "values": {p["id"]: f"⭐ {p['rating']} / 5.0" for p in prod_dict_list}},
-        {"feature": "Warranty", "values": {p["id"]: p["warranty"] for p in prod_dict_list}}
+        {"feature": "Battery Life", "values": {p["id"]: f"{p['battery']} Hours" if p["battery"] is not None else "Not listed" for p in prod_dict_list}},
+        {"feature": "Rating", "values": {p["id"]: f"⭐ {p['rating']} / 5" if p["rating"] else "Not listed" for p in prod_dict_list}},
+        {"feature": "Warranty", "values": {p["id"]: p["warranty"] or "Not listed" for p in prod_dict_list}}
     ]
 
-    # Evaluate Highlights
-    best_rated = max(prod_dict_list, key=lambda x: x["rating"])["name"]
-    cheapest = min(prod_dict_list, key=lambda x: x["price"])["name"]
-    best_perf = max(prod_dict_list, key=lambda x: (x["ram"] + (40 if "4060" in x["gpu"] else 20)))["name"]
-    best_value = max(prod_dict_list, key=lambda x: (x["ram"] / max(x["price"], 1.0)))["name"]
-
+    cheapest = min(
+        (product for product in prod_dict_list if product["price"] is not None),
+        key=lambda product: product["price"],
+        default=None,
+    )
     highlights = {
-        "best_overall": best_perf,
-        "best_value": best_value,
-        "best_performance": best_perf,
-        "cheapest_suitable": cheapest,
-        "best_rated": best_rated
+        "best_overall": None,
+        "best_value": None,
+        "best_performance": None,
+        "cheapest_suitable": None,
+        "lowest_listed_price": cheapest["name"] if cheapest else None,
+        "best_rated": None
     }
 
     return ProductCompareResponse(

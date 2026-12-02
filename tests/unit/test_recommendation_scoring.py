@@ -46,3 +46,38 @@ async def test_multi_factor_recommendation_ranking():
     assert top["badge"] == "Best Overall"
     assert top["score_overall"] > ranked[1]["score_overall"]
     assert "RTX 4060" in top["recommendation_explanation"]
+
+
+@pytest.mark.asyncio
+async def test_gpu_model_numbers_are_matched_exactly_and_missing_facts_stay_unknown():
+    rec_agent = RecommendationAgent()
+    result = await rec_agent.run({
+        "plan": {
+            "original_query": "RTX 4060 laptop",
+            "required_features": ["RTX 4060 GPU"],
+        },
+        "budget_annotated_products": [
+            {
+                "name": "Laptop with RTX 4060",
+                "price": 1000,
+                "specifications": {"gpu": "NVIDIA GeForce RTX 4060"},
+            },
+            {
+                "name": "Laptop with RTX 4050",
+                "price": 900,
+                "specifications": {"gpu": "NVIDIA GeForce RTX 4050"},
+            },
+        ],
+    })
+
+    ranked = result.data["ranked_products"]
+    exact_match = next(item for item in ranked if "4060" in item["name"])
+    wrong_model = next(item for item in ranked if "4050" in item["name"])
+
+    assert exact_match["requirements_match_score"] == 100
+    assert exact_match["requirements_satisfied"] is True
+    assert wrong_model["requirements_match_score"] < 100
+    assert wrong_model["requirements_satisfied"] is False
+    assert exact_match["score_reviews"] == 0
+    assert exact_match["score_spec_coverage"] > 0
+    assert "rating" not in exact_match

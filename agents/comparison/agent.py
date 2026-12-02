@@ -26,17 +26,17 @@ class ProductComparisonAgent(AbstractAgent):
 
         # Features to compare
         features = [
-            {"key": "price", "label": "Price (INR)", "formatter": lambda p: f"₹{p.get('price', 0):,.0f}"},
-            {"key": "ram", "label": "RAM", "formatter": lambda p: f"{p.get('specifications', {}).get('ram_gb', 0)}GB DDR5"},
-            {"key": "storage", "label": "Storage (SSD)", "formatter": lambda p: f"{p.get('specifications', {}).get('storage_gb', 0)}GB NVMe"},
-            {"key": "cpu", "label": "Processor (CPU)", "formatter": lambda p: p.get('specifications', {}).get('cpu', 'N/A')},
-            {"key": "gpu", "label": "Graphics (GPU)", "formatter": lambda p: p.get('specifications', {}).get('gpu', 'N/A')},
-            {"key": "screen", "label": "Display", "formatter": lambda p: f"{p.get('specifications', {}).get('screen_size_inches', 0)}\""},
-            {"key": "battery", "label": "Battery Life", "formatter": lambda p: f"~{p.get('specifications', {}).get('battery_life_hours', 0)} Hours"},
-            {"key": "rating", "label": "User Rating", "formatter": lambda p: f"⭐ {p.get('rating', 0)} ({p.get('review_count', 0)} reviews)"},
-            {"key": "warranty", "label": "Warranty", "formatter": lambda p: p.get('warranty', '12 Months')},
-            {"key": "seller", "label": "Primary Seller", "formatter": lambda p: p.get('seller', 'Authorized')},
-            {"key": "trust", "label": "Safety / Trust", "formatter": lambda p: f"{(p.get('trust_score', 1.0) * 100):.0f}% Verified"}
+            {"key": "price", "label": "Price (INR)", "formatter": lambda p: f"₹{p['price']:,.0f}" if p.get("price") else "Not listed"},
+            {"key": "ram", "label": "RAM", "formatter": lambda p: f"{p.get('specifications', {}).get('ram_gb')}GB" if p.get('specifications', {}).get('ram_gb') else "Not listed"},
+            {"key": "storage", "label": "Storage", "formatter": lambda p: f"{p.get('specifications', {}).get('storage_gb')}GB" if p.get('specifications', {}).get('storage_gb') else "Not listed"},
+            {"key": "cpu", "label": "Processor (CPU)", "formatter": lambda p: p.get('specifications', {}).get('cpu') or "Not listed"},
+            {"key": "gpu", "label": "Graphics (GPU)", "formatter": lambda p: p.get('specifications', {}).get('gpu') or "Not listed"},
+            {"key": "screen", "label": "Display", "formatter": lambda p: f"{p.get('specifications', {}).get('screen_size_inches')}\"" if p.get('specifications', {}).get('screen_size_inches') else "Not listed"},
+            {"key": "battery", "label": "Battery Life", "formatter": lambda p: f"{p.get('specifications', {}).get('battery_life_hours')} hours" if p.get('specifications', {}).get('battery_life_hours') else "Not listed"},
+            {"key": "rating", "label": "User Rating", "formatter": lambda p: f"⭐ {p.get('rating')} ({p.get('review_count')} reviews)" if p.get('rating') else "Not listed"},
+            {"key": "warranty", "label": "Warranty", "formatter": lambda p: p.get('warranty') or (f"{p.get('specifications', {}).get('warranty_months')} months" if p.get('specifications', {}).get('warranty_months') else "Not listed")},
+            {"key": "seller", "label": "Listing Website", "formatter": lambda p: p.get('source') or "Not listed"},
+            {"key": "trust", "label": "Safety / Trust", "formatter": lambda p: "Not independently verified"}
         ]
 
         matrix = []
@@ -47,32 +47,14 @@ class ProductComparisonAgent(AbstractAgent):
             matrix.append(row)
 
         # Highlight winners
-        best_rated = max(products, key=lambda x: x.get("rating", 0.0))
-        cheapest = min(products, key=lambda x: x.get("price", float("inf")))
-        
-        # Best performance: highest ram + best gpu
-        def perf_score(p):
-            ram = p.get("specifications", {}).get("ram_gb", 0)
-            gpu = p.get("specifications", {}).get("gpu", "")
-            gpu_weight = 40 if "4060" in gpu else (25 if "4050" in gpu else 10)
-            return ram + gpu_weight
-
-        best_perf = max(products, key=perf_score)
-
-        # Best value: performance / price
-        def value_score(p):
-            perf = perf_score(p)
-            price = p.get("price", 1.0)
-            return (perf / price) * 100000
-
-        best_value = max(products, key=value_score)
-
+        rated_products = [p for p in products if p.get("rating", 0.0) > 0]
+        best_rated = max(rated_products, key=lambda x: x.get("rating", 0.0)) if rated_products else None
         highlights = {
-            "best_rated": best_rated.get("name"),
-            "cheapest_suitable": cheapest.get("name"),
-            "best_performance": best_perf.get("name"),
-            "best_value": best_value.get("name"),
-            "best_overall": best_perf.get("name")  # Will be refined by Recommendation Agent
+            "best_rated": best_rated.get("name") if best_rated else None,
+            "cheapest_suitable": None,
+            "best_performance": None,
+            "best_value": None,
+            "best_overall": None
         }
 
         if on_progress:
